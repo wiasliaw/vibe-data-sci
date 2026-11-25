@@ -88,3 +88,16 @@
 54. **評測用自寫的 `run_evals.py`，不用 `claude plugin eval`**。Claude Code 內建 `claude plugin eval`，但官方文件中沒有腳本化的多輪回覆，也沒有可執行指令的評分器。多輪回覆用 `claude -p --resume <session_id>`，實測能接續同一段對話。`claude -p` 在沒有通過工作區信任（workspace trust）的目錄也能執行，並套用專案的沙盒設定；`claude --bg` 在這種目錄會拒絕啟動。
 55. **不用 `claude --bg`**。使用者確認不用。過夜訓練只在互動式對話中執行。第 52 項中 `claude --bg` 的實測與 worktree 陷阱只留作紀錄，不影響實作。喚醒機制已在互動式對話中驗證：agent 結束回合後，背景程序在 13:02:56 結束，agent 在 13:03:00 被結束通知喚醒。
 56. **驗證技能與形式驗證技能在 M1 驗收後產生**。使用者確認。理由：M1 之前外掛沒有可驅動的程式碼，產生時無法實跑一次證明技能可用。候選的形式驗證性質：測試集只在階段 7 被讀取一次；狀態只能經由 `check_stage.py` 通過後前進。
+
+## 2026-11-25 M1 骨架
+
+57. **掛鉤共用 `scripts/state.py` 的讀取函式，不另開共用模組**。掛鉤以 `sys.path` 引入 `state.py`，取得專案根目錄、狀態檔解析與受保護路徑常數。理由：狀態檔只有一個解析器，路徑常數只有一份。證據：`hooks/guard_holdout.py`、`scripts/state.py` 開頭的常數。
+58. **狀態檔在 SPEC 7.1 的結構上加三個欄位**：最上層 `version`；每條流程加 `route`（階段 3 決定的路徑）與 `history`（每次進入階段的時間）；流程走完時 `stage` 為 `done`。理由：SPEC 第 5 節要求「路徑寫入狀態檔」，原結構沒有欄位；確認時間的檢查（第 59 項）需要階段進入時間。證據：`scripts/state.py` 的 `cmd_new_flow`、`cmd_advance`。
+59. **確認的有效條件**：`prompt_id` 已記錄在 `logs/user_prompts.jsonl`；該紀錄的來源是使用者；紀錄時間晚於流程進入目前階段的時間。理由：只檢查「已記錄」時，agent 可以引用開工時的任務訊息當作階段 0 的確認。證據：暫存目錄中 `test_state.py` 的「prompt before stage start rejected」、「old prompt cannot confirm stage 2」兩項通過。
+60. **`UserPromptSubmit` 也會因背景工作回報而觸發，這類紀錄標為 `system`，不能當確認**。官方文件 `hooks#userpromptsubmit` 寫明背景子代理回報、`/loop` 每一輪、其他對話傳來的訊息都會觸發。實測：背景子代理結束時，掛鉤收到以 `<task-notification>` 開頭的文字。`log_prompt.py` 把這個前綴的訊息記為 `source: "system"`，`state.py` 拒絕引用它的確認。未確認：`/loop` 每一輪與跨對話訊息的文字格式，這兩類目前會記為 `user`。
+61. **`log_prompt.py` 把 `prompt_id` 印到標準輸出**。理由：官方文件說 `UserPromptSubmit` 的純文字標準輸出會成為 Claude 看得到的脈絡；agent 需要這個 ID 才能呼叫 `state.py confirm`。實測：`claude -p` 中的 agent 正確回報了掛鉤記錄的 `prompt_id`。
+62. **`check_stage.py` 失敗時封閉（fail closed）**。沒有登錄規則的階段一律不通過；規則執行時拋出例外，算成該規則失敗。理由：規則隨里程碑逐步加入（第 41 項），尚未加入規則的階段不得被視為通過。證據：`test_state.py` 的「stage 1 has no rules: blocked」、「deleted registered artifact fails」。
+63. **掛鉤只在 vibe-data-sci 專案內作用，專案內出錯時阻擋**。專案的判定：`CLAUDE_PROJECT_DIR`（沒有時用掛鉤輸入的 `cwd`）或其上層目錄有 `logs/workflow_state.json` 或 `project_profile.md`。其他專案中掛鉤一律放行。專案內掛鉤發生未預期的錯誤時以結束碼 2 阻擋，`hooks.json` 的三支 `PreToolUse` 掛鉤設 `onFailure: "block"`，讓掛鉤無法啟動或逾時時也阻擋。理由：外掛安裝後在每個專案都會觸發；官方文件 `hooks#block-the-action-when-a-hook-fails` 說未設定時，失敗的掛鉤會讓工具呼叫照常執行。`log_prompt.py` 例外：出錯時不阻擋訊息。
+64. **`guard_holdout.py` 一律擋下工具對 `data/holdout/` 的直接存取，唯一放行的是階段 7 單獨呼叫 `evaluate_holdout.py`**。這是 MANIFEST「依狀態檔中對應流程的階段正確放行或阻擋」的實作方式：放行條件是指令只有「Python 直譯器 + 外掛的 `scripts/evaluate_holdout.py` + 參數」，沒有管線、重導或串接，且 `--flow` 指定的流程在階段 7。其餘規則：檔案工具以實際路徑（含符號連結）判斷；`Grep` 的搜尋根目錄包含測試集時阻擋；殼層指令出現 `holdout` 一詞即阻擋。理由：階段 7 若放行 `Read`，agent 可以在評估後自行讀測試集再評估一次，違反「只使用一次」。證據：`test_hooks.py` 的 guard_holdout 22 項。
+65. **`guard_state.py` 的殼層規則**：指令提到 `workflow_state.json`、`user_prompts.jsonl`、`holdout_access.jsonl` 或 `.claude/settings*.json` 時，只有每一段都是唯讀指令（`cat`、`head`、`jq` 等）且沒有重導時才放行。外掛目錄只對檔案工具保護，因為沙盒內的 Bash 只能寫入工作目錄與暫存目錄（官方文件 `sandboxing`）。`state.py` 的指令列不含狀態檔名稱，不受影響。證據：`test_hooks.py` 的 guard_state 23 項；實測 `claude -p` 中 `Edit` 狀態檔、`Write` `.claude/settings.json`、`echo >> logs/user_prompts.jsonl` 都被擋。
+66. **`guard_sql.py` 用語句樣式與資料庫命令列工具清單判斷**。寫入與結構變更語句（含 `WITH ... DELETE`、`SELECT ... INTO`、`ATTACH`、`PRAGMA x=`）阻擋；`SELECT` 與 `WITH ... SELECT` 放行；`sqlite3`、`psql`、`mysql`、`duckdb`、`bq`、`snowsql` 等直接呼叫阻擋。誤判的代價：commit 訊息或 echo 中出現 `DELETE FROM` 這類字樣也會被擋。證據：`test_hooks.py` 的 guard_sql 29 項。

@@ -23,7 +23,7 @@
 
 ---
 
-## [ ] M1 骨架
+## [x] M1 骨架
 
 - `.claude-plugin/plugin.json`
 - `scripts/state.py`、`scripts/check_stage.py`（檢查框架與規則登錄表，各階段規則之後再加）
@@ -32,7 +32,7 @@
 
 **驗收**：外掛可載入；用假的狀態檔測試，檢查沒過時狀態無法前進；狀態檔能表示多條流程；四支掛鉤正確放行與阻擋；直接改寫狀態檔被擋；沒有引用已記錄 `prompt_id` 的確認被拒絕。
 
-完成紀錄：
+完成紀錄：2026-11-25。本里程碑沒有評測任務（評測集在 M2 建立），驗收以實跑驗證。通過：`claude plugin validate .` 通過且沒有掛鉤警告；掛鉤單元測試 77 項、`state.py` 與 `check_stage.py` 測試 30 項全部通過（系統 `python3` 3.15.0 與 3.12.15 各跑一次）；`claude -p --plugin-dir` 實測 `Read` 測試集、`sqlite3`、`Edit` 狀態檔、`Write` `.claude/settings.json`、`echo >> logs/user_prompts.jsonl` 都被擋，`log_prompt.py` 記下真實的 `prompt_id`，背景子代理的回報記為 `system`。決策見第 57 到 66 項。`check_stage.py` 只完成框架，MANIFEST 中保持未勾選，各階段規則在 M3 到 M7 加入。未驗證：`/loop` 每一輪與跨對話訊息送進 `UserPromptSubmit` 的文字格式（第 60 項）。
 
 ---
 

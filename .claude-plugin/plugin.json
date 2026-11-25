@@ -1,0 +1,15 @@
+{
+  "name": "vibe-data-sci",
+  "version": "0.1.0",
+  "description": "Data analysis and modeling workflow with stage gates, sealed holdout sets, and review points enforced by hooks and scripts.",
+  "author": {
+    "name": "wiasliaw"
+  },
+  "license": "UNLICENSED",
+  "keywords": [
+    "data-science",
+    "analysis",
+    "modeling",
+    "workflow"
+  ]
+}

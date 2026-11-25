@@ -1,0 +1,22 @@
+{
+  "description": "vibe-data-sci guards: sealed holdout set, read-only SQL, protected state and settings, user prompt log",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guard_holdout.py\"", "timeout": 30, "onFailure": "block" },
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guard_sql.py\"", "timeout": 30, "onFailure": "block" },
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guard_state.py\"", "timeout": 30, "onFailure": "block" }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/log_prompt.py\"", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

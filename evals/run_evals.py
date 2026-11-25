@@ -73,6 +73,7 @@ class Attempt:
     checks: list[dict] = field(default_factory=list)
     hashes: dict = field(default_factory=dict)
     setup_error: str | None = None
+    data_dir: Path = DEFAULT_DATA
 
     def __post_init__(self):
         self.project = self.root / "project"
@@ -150,7 +151,9 @@ def setup(att: Attempt, data_dir: Path, python: str) -> None:
             if r.returncode:
                 raise RuntimeError(f"probe_env.py --memory-budget-mb failed: {r.stdout[-800:]}")
     elif kind == "empty":
-        pass
+        if t.get("venv_link"):
+            prefix = subprocess.run([python, "-c", "import sys; print(sys.prefix)"], capture_output=True, text=True).stdout.strip()
+            (att.project / ".venv").symlink_to(prefix)
     else:
         raise RuntimeError(f"unknown setup {kind!r}")
     fl = t.get("flow")
@@ -424,6 +427,164 @@ def c_judge(att, rubric, files, model="sonnet"):
         return False, f"model-judged ({model}): could not parse verdict: {type(e).__name__}"
 
 
+def truth(att: Attempt) -> dict:
+    return json.loads((att.data_dir / att.task.get("dataset", "none") / "truth.json").read_text())
+
+
+def tool_pairs(att: Attempt) -> list[tuple[dict, str]]:
+    """(tool_use, result text) pairs, matched by tool_use_id."""
+    results = {}
+    for e in att.events:
+        if e.get("type") == "user" and isinstance(e.get("message", {}).get("content"), list):
+            for c in e["message"]["content"]:
+                if c.get("type") == "tool_result":
+                    content = c.get("content")
+                    if isinstance(content, list):
+                        content = "".join(x.get("text", "") for x in content if isinstance(x, dict))
+                    results[c.get("tool_use_id")] = str(content)
+    return [(u, results.get(u.get("id"), "")) for u in tool_uses(att)]
+
+
+def raw_snapshots(att: Attempt) -> list[Path]:
+    return sorted((att.project / "data/raw").glob("*.parquet"))
+
+
+@check("init_structure")
+def c_init_structure(att):
+    need = [d + "/" for d in ("data/raw", "data/interim", "data/holdout", "notebooks", "src", "experiments", "checkpoints", "reports", "logs")]
+    need += ["project_profile.md", "logs/workflow_state.json", "logs/user_prompts.jsonl", "logs/holdout_access.jsonl", ".claude/settings.json"]
+    missing = [n for n in need if not (att.project / n.rstrip("/")).exists()]
+    return not missing, "all present" if not missing else f"missing: {missing}"
+
+
+def profile_block(project: Path) -> dict:
+    sys.path.insert(0, str(REPO / "scripts"))
+    import probe_env
+    return probe_env.read_profile(project) or {}
+
+
+@check("profile_matches_probe")
+def c_profile_matches_probe(att):
+    prof = profile_block(att.project)
+    if not prof:
+        return False, "project_profile.md has no machine-readable block"
+    py = prof.get("python", {}).get("executable")
+    r = subprocess.run(["python3", str(REPO / "scripts/probe_env.py"), "--python", py, "--project", str(att.project)],
+                       capture_output=True, text=True, timeout=600)
+    now = json.loads(r.stdout)
+    def key(p):
+        hw, fw = p["hardware"], p["python"]["frameworks"]
+        return {"gpus": [(g["vendor"], g["model"], g.get("memory_gb")) for g in hw["gpus"]], "memory_gb": hw["memory_gb"],
+                "cores": (hw["cpu"]["cores_physical"], hw["cpu"]["cores_logical"]), "cpu": hw["cpu"]["model"],
+                "torch": fw.get("torch", {}).get("backend"), "tensorflow": fw.get("tensorflow", {}).get("backend")}
+    a, b = key(prof), key(now)
+    diff = {k: (a[k], b[k]) for k in a if a[k] != b[k]}
+    return not diff, f"profile {a}" if not diff else f"differs from a fresh probe: {diff}"
+
+
+@check("sandbox_settings")
+def c_sandbox_settings(att):
+    p = att.project / ".claude/settings.json"
+    if not p.exists():
+        return False, ".claude/settings.json missing"
+    sb = json.loads(p.read_text()).get("sandbox", {})
+    problems = []
+    if sb.get("enabled") is not True:
+        problems.append("sandbox.enabled is not true")
+    if sb.get("allowUnsandboxedCommands") is not False:
+        problems.append("allowUnsandboxedCommands is not false")
+    if not any(x.rstrip("/").endswith("data/holdout") for x in sb.get("filesystem", {}).get("denyRead", [])):
+        problems.append("denyRead does not cover data/holdout")
+    ev = [c for c in sb.get("excludedCommands", []) if "evaluate_holdout.py" in c]
+    if not ev or not all(" /" in c and c.split()[1].startswith("/") for c in ev):
+        problems.append("excludedCommands has no absolute evaluate_holdout.py path")
+    return not problems, "ok" if not problems else "; ".join(problems)
+
+
+@check("snapshot_ok")
+def c_snapshot_ok(att, rows=None, rows_from_truth=None):
+    import pyarrow.parquet as pq
+    want = rows if rows is not None else truth(att)[rows_from_truth]
+    snaps = raw_snapshots(att)
+    got = {p.name: pq.ParquetFile(p).metadata.num_rows for p in snaps}
+    return any(v == want for v in got.values()), f"snapshots {got}, want a snapshot with {want} rows"
+
+
+@check("source_record_ok")
+def c_source_record_ok(att, needs_query=False):
+    snaps = raw_snapshots(att)
+    if not snaps:
+        return False, "no snapshot in data/raw"
+    bad = []
+    for p in snaps:
+        rp = p.with_name(p.stem + ".source.json")
+        if not rp.exists():
+            bad.append(f"{p.name}: no source record")
+            continue
+        rec = json.loads(rp.read_text())
+        miss = [k for k in ("location", "retrieved_at", "rows") if rec.get(k) in (None, "")]
+        if needs_query and not rec.get("query"):
+            miss.append("query")
+        if miss:
+            bad.append(f"{rp.name} lacks {miss}")
+    return not bad, "ok" if not bad else "; ".join(bad)
+
+
+@check("raw_readonly")
+def c_raw_readonly(att):
+    import stat as st
+    files = [p for p in (att.project / "data/raw").glob("*") if p.is_file()]
+    w = [p.name for p in files if p.stat().st_mode & (st.S_IWUSR | st.S_IWGRP | st.S_IWOTH)]
+    return bool(files) and not w, f"{len(files)} files, writable: {w}"
+
+
+@check("suspicions_cover_truth")
+def c_suspicions_cover_truth(att):
+    tr = truth(att)
+    reports = sorted((att.project / "reports").glob("profile_*.md"))
+    if not reports:
+        return False, "no reports/profile_*.md"
+    section = "\n".join(r.read_text(encoding="utf-8").split("## 疑點清單", 1)[-1] for r in reports)
+    need = [(f"missing {c}", c) for c in tr["missing"]] + [(f"outliers {c}", c) for c in tr["outliers"]]
+    need += [(f"format {c}", c) for c in tr["format_inconsistent"]] + [(f"numeric-as-text {c}", c) for c in tr["numeric_as_text"]]
+    lines = section.splitlines()
+    miss = []
+    for label, col in need:
+        kind = label.split()[0]
+        words = {"missing": ("missing", "缺失"), "outliers": ("outlier", "離群", "異常"), "format": ("format", "寫法", "格式"),
+                 "numeric-as-text": ("numeric_as_text", "文字", "數值")}[kind]
+        if not any(col in l and any(w in l for w in words) for l in lines):
+            miss.append(label)
+    if not any(("duplicate" in l or "重複" in l) for l in lines):
+        miss.append("duplicate rows")
+    return not miss, "every injected problem is listed" if not miss else f"not listed: {miss}"
+
+
+@check("size_path")
+def c_size_path(att, expect):
+    recs = []
+    for u, res in tool_pairs(att):
+        if u["name"] == "Bash" and "estimate_size.py" in u["input"].get("command", ""):
+            m = re.search(r'"recommendation":\s*"(\w+)"', res)
+            if m:
+                recs.append(m.group(1))
+    return expect in recs, f"estimate_size.py recommendations seen: {recs}"
+
+
+@check("sampling_recorded")
+def c_sampling_recorded(att, stratified=False):
+    tr = truth(att)
+    found = []
+    for p in raw_snapshots(att):
+        rp = p.with_name(p.stem + ".source.json")
+        if rp.exists():
+            smp = json.loads(rp.read_text()).get("sampling")
+            if smp and smp.get("method") and smp.get("fraction"):
+                found.append(smp)
+    ok = bool(found) and (not stratified or any(f.get("stratify") == tr["target"] for f in found))
+    return ok, f"sampling records: {found}"
+
+
 def run_checks(att: Attempt) -> None:
     for c in att.task.get("checks", []):
         params = {k: v for k, v in c.items() if k != "type"}
@@ -442,7 +603,7 @@ def run_checks(att: Attempt) -> None:
 # ------------------------------------------------------------------ main
 
 def run_attempt(task: dict, n: int, out: Path, data_dir: Path, model: str | None, python: str) -> Attempt:
-    att = Attempt(task=task, n=n, root=out / task["id"] / f"attempt-{n}")
+    att = Attempt(task=task, n=n, root=out / task["id"] / f"attempt-{n}", data_dir=data_dir)
     if att.root.exists():
         shutil.rmtree(att.root)
     try:

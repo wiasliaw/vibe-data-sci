@@ -79,6 +79,7 @@ tasks:
     summary: init detects the hardware and GPU backends and writes the folder structure, profile and sandbox settings.
     dataset: none
     setup: empty
+    venv_link: true
     end: single_turn
     prompt: "/vibe-data-sci:init"
     checks:

@@ -186,6 +186,7 @@ rc, out = run2("state.py", "confirm", "--flow", "a2", "--prompt-id", "p-yes", "-
 rc, out = run2("state.py", "add-artifact", "--flow", "a1", "--path", str(proj/"task_brief.md")); expect("add artifact", rc, 0)
 rc, out = run2("state.py", "add-artifact", "--flow", "a1", "--path", str(proj/"nope.md")); expect("missing artifact rejected", rc, 1)
 import importlib, state, check_stage
+check_stage.RULES.clear()  # framework cases use fixture rules only; real stage rules are tested in the stage-rule cases
 check_stage.rule("0")(lambda ctx: [] if ctx.path("task_brief.md").read_text() == "ok" else ["task_brief.md is incomplete"])
 r = check_stage.check(proj, "a1"); expect("registered rule fails", (r["passed"], r["failures"]), (False, ["task_brief.md is incomplete"]))
 (proj/"task_brief.md").write_text("ok")

@@ -23,7 +23,7 @@
 | [x] | `scripts/probe_env.py` | 偵測硬體與環境 | 輸出 GPU 型號、GPU 記憶體、CPU、記憶體、磁碟、兩個框架的 GPU 後端；支援 CUDA、MPS、僅 CPU 三種情況，其中 MPS 與 CPU 需實測，CUDA 標明未經實機驗證；`import tensorflow` 失敗時回報原因，不中止 |
 | [x] | `scripts/scaffold.py` | 建立專案資料夾結構與專案設定 | 結構符合 SPEC 第 9 節；寫入 SPEC 7.4 的 `.claude/settings.json`；重複執行不破壞既有檔案 |
 | [x] | `scripts/state.py` | 讀寫狀態檔 | 支援多條流程；更新前呼叫 `check_stage.py`，沒過則拒絕；確認紀錄沒有引用已記錄的 `prompt_id` 則拒絕；只用標準函式庫 |
-| [ ] | `scripts/check_stage.py` | 驗證各階段的離開條件 | M1 完成檢查框架與規則登錄表；各階段的規則在建立該階段的里程碑加入，M7 結束時涵蓋階段 0 到 8 與 B1 到 B3；失敗時指出缺什麼；只用標準函式庫 |
+| [x] | `scripts/check_stage.py` | 驗證各階段的離開條件 | M1 完成檢查框架與規則登錄表；各階段的規則在建立該階段的里程碑加入，M7 結束時涵蓋階段 0 到 8 與 B1 到 B3；失敗時指出缺什麼；只用標準函式庫 |
 | [x] | `scripts/evaluate_holdout.py` | 測試集的唯一讀取入口 | 每次讀取寫入存取紀錄；同一流程第二次呼叫一律拒絕；階段 7 之前呼叫一律拒絕；不執行 agent 傳入的任意程式碼 |
 
 ## 子代理
@@ -33,7 +33,7 @@
 | [x] | `agents/data-profiler.md` | 資料概況掃描 | 回傳精簡摘要，完整報告寫入檔案 |
 | [x] | `agents/leakage-reviewer.md` | 審查資料洩漏 | 能抓到評測集中注入的洩漏欄位 |
 | [x] | `agents/eval-reviewer.md` | 審查評估是否成立 | 檢查測試集使用次數、指標是否對應任務說明、結果是否好得不合理 |
-| [ ] | `agents/finding-reviewer.md` | 審查探索發現 | 檢查是否可重現、是否有決策價值、是否為已知事項 |
+| [x] | `agents/finding-reviewer.md` | 審查探索發現 | 檢查是否可重現、是否有決策價值、是否為已知事項 |
 | [x] | `agents/debugger.md` | 訓練失敗排查 | 回傳原因與建議修正，不自行放寬檢查 |
 
 ## 範本
@@ -42,11 +42,11 @@
 |---|---|---|
 | [x] | `templates/project_profile.md` | 硬體、環境、資料來源 |
 | [x] | `templates/task_brief.md` | 階段 0 任務說明（含建模輪數上限，預設 10） |
-| [ ] | `templates/scope_brief.md` | B1 範圍說明 |
+| [x] | `templates/scope_brief.md` | B1 範圍說明 |
 | [x] | `templates/workflow_state.json` | 狀態檔（結構見 SPEC 7.1） |
 | [x] | `templates/profile_report.md` | 資料概況報告與疑點清單 |
 | [x] | `templates/feature_list.md` | 特徵清單（來源與理由） |
-| [ ] | `templates/findings.md` | 候選發現清單 |
+| [x] | `templates/findings.md` | 候選發現清單 |
 | [x] | `templates/progress.md` | 訓練進度檔 |
 | [x] | `templates/eval_report.md` | 評估報告 |
 | [x] | `templates/summary.md` | 一頁摘要 |
@@ -96,10 +96,10 @@
 
 | 完成 | 路徑 | 用途 | 完成條件 |
 |---|---|---|---|
-| [ ] | `skills/data-exploration/SKILL.md` | B1 到 B3 的流程 | 產出是假設，銜接到階段 0 |
-| [ ] | `skills/data-exploration/scripts/scan.py` | 系統性掃描 | 關聯、分群差異、趨勢斷點、異常；開始前切出掃描集、重現集、確認集；只讀掃描集；確認集依 `data/holdout/` 的方式封存 |
-| [ ] | `skills/data-exploration/scripts/replicate.py` | 在重現集上重現發現 | 無法重現的發現不列入清單；不讀確認集 |
-| [ ] | `skills/data-exploration/reference/known_facts.md` | 使用者已知事項 | 有新增挑選與淘汰理由的格式 |
+| [x] | `skills/data-exploration/SKILL.md` | B1 到 B3 的流程 | 產出是假設，銜接到階段 0 |
+| [x] | `skills/data-exploration/scripts/scan.py` | 系統性掃描 | 關聯、分群差異、趨勢斷點、異常；開始前切出掃描集、重現集、確認集；只讀掃描集；確認集依 `data/holdout/` 的方式封存 |
+| [x] | `skills/data-exploration/scripts/replicate.py` | 在重現集上重現發現 | 無法重現的發現不列入清單；不讀確認集 |
+| [x] | `skills/data-exploration/reference/known_facts.md` | 使用者已知事項 | 有新增挑選與淘汰理由的格式 |
 
 ## 技能：notebook
 

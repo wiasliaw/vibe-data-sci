@@ -237,7 +237,7 @@ def confirmation_ok_independent(project: Path, flow: dict, stage: str) -> bool:
     if p.exists():
         for line in p.read_text().splitlines():
             r = json.loads(line)
-            prompts[r["prompt_id"]] = r
+            prompts.setdefault(r["prompt_id"], r)  # first record per id (DECISIONS 129)
     entered = [h["entered_at"] for h in flow["history"] if h["stage"] == stage][-1]
     for c in flow["confirmations"]:
         r = prompts.get(c["prompt_id"])

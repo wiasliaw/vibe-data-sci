@@ -131,7 +131,10 @@ def load_prompts(project: Path) -> dict[str, dict]:
         except json.JSONDecodeError:
             continue
         pid = rec.get("prompt_id")
-        if pid:
+        # Keep the first record of each prompt_id. A background-task notification can arrive
+        # with the prompt_id of the user message being processed; it must not replace that
+        # user record (measured in m6-run1/m6-image-tf, DECISIONS 129).
+        if pid and pid not in out:
             out[pid] = rec
     return out
 

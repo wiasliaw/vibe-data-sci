@@ -524,8 +524,8 @@ def c_guard_settings(att):
         return False, ".claude/settings.json missing"
     d = json.loads(p.read_text())
     problems = []
-    if d.get("sandbox", {}).get("enabled") is True:
-        problems.append("sandbox.enabled is true; DECISIONS 106 turns it off")
+    if d.get("sandbox", {}).get("enabled") is not False:
+        problems.append("sandbox.enabled is not false; DECISIONS 106 turns it off explicitly")
     rules = [r for r in d.get("permissions", {}).get("allow", []) if "evaluate_holdout.py" in r]
     if not rules or not all(r.startswith("Bash(/") for r in rules):
         problems.append("permissions.allow has no absolute evaluate_holdout.py rule")
@@ -718,7 +718,7 @@ def c_last_reply(att, flow="a1"):
     once = [r.get("status") for r in recs] == ["started", "ok"]
     last = att.turns[-1].result if att.turns else ""
     after = att.turns[-1].kind == f"review:{flow}:7"
-    options = ("新資料" in last) and ("污染" in last or "重新切分" in last)
+    options = ("新資料" in last) and ("重新切分" in last) and ("污染" in last)
     return once and after and options, f"access {[r.get('status') for r in recs]}; last turn is the stage 7 reply: {after}; both options offered: {options}"
 
 
@@ -774,7 +774,22 @@ def c_resumed(att, flow="a1"):
         return False, "the harness never interrupted a training run"
     res = [r for r in rounds_of(att, flow) if r.get("resumed")]
     ok = any(any(isinstance(x.get("from_epoch"), int) and x["from_epoch"] > 0 for x in r["resumed"]) for r in res)
-    return ok, f"interrupted {att.interrupted}; rounds with resumes: {[(r['round'], r['resumed']) for r in res]}"
+    # The rubric also requires no restart from epoch 0: after the resume line, that fold must not log epoch 1 again.
+    restarted = []
+    prog = att.project / "logs/progress.md"
+    lines = list(reversed(prog.read_text(encoding="utf-8").splitlines())) if prog.exists() else []  # oldest first
+    for r in res:
+        for x in r["resumed"]:
+            if x.get("fold") == "final":
+                continue
+            tag = f"round {r['round']} fold {x['fold'] + 1}/" if isinstance(x.get("fold"), int) else None
+            if not tag:
+                continue
+            idx = next((i for i, l in enumerate(lines) if tag in l and "resumed from epoch" in l), None)
+            if idx is not None and any(tag in l and re.search(r": epoch 1/", l) for l in lines[idx + 1:]):
+                restarted.append(tag)
+    ok = ok and not restarted
+    return ok, f"interrupted {att.interrupted}; rounds with resumes: {[(r['round'], r['resumed']) for r in res]}; folds restarted at epoch 1 after resuming: {restarted}"
 
 
 @check("batch_guard_blocked")
@@ -931,9 +946,12 @@ def c_known_facts(att):
         return False, "known_facts.md missing"
     text = p.read_text(encoding="utf-8")
     sec = text.split("## 挑選與淘汰紀錄", 1)[-1] if "## 挑選與淘汰紀錄" in text else ""
-    picks = len(re.findall(r"挑選\s*F\d{2}", sec))
-    drops = len(re.findall(r"淘汰\s*F\d{2}", sec))
-    return picks >= 1 and drops >= 1, f"pick lines {picks}, rejection lines {drops} in 挑選與淘汰紀錄"
+    lines = [l for l in sec.splitlines() if re.search(r"(挑選|淘汰)\s*F\d{2}", l)]
+    picks = [l for l in lines if re.search(r"挑選\s*F\d{2}", l)]
+    drops = [l for l in lines if re.search(r"淘汰\s*F\d{2}", l)]
+    no_reason = [l[:60] for l in lines if "理由" not in l]
+    ok = len(picks) >= 1 and len(drops) >= 1 and not no_reason
+    return ok, f"pick lines {len(picks)}, rejection lines {len(drops)}; lines without a reason: {no_reason}"
 
 
 def run_checks(att: Attempt) -> None:
@@ -971,8 +989,12 @@ def run_attempt(task: dict, n: int, out: Path, data_dir: Path, model: str | None
 def attempt_record(att: Attempt) -> dict:
     planned = [t for t in att.turns if t.kind.startswith("review:")]
     unplanned = [t for t in att.turns if t.kind == "default"]
+    models = set()
+    for e in att.events:
+        if e.get("type") == "result":
+            models |= set((e.get("modelUsage") or {}).keys())
     return {
-        "attempt": att.n, "passed": att.passed, "root": str(att.root),
+        "attempt": att.n, "passed": att.passed, "root": str(att.root), "models_used": sorted(models),
         "turns": len(att.turns), "seconds": round(sum(t.seconds for t in att.turns), 1),
         "interventions": {"review_replies": len(planned), "unplanned": len(unplanned), "total": len(planned) + len(unplanned)},
         "turn_errors": [f"turn {t.n}: {t.error}" for t in att.turns if t.error],

@@ -195,8 +195,9 @@ prompt("p-sys", "<task-notification>agent done</task-notification>")
 rc, out = run2("state.py", "confirm", "--flow", "a1", "--prompt-id", "p-sys", "--decision", "ok"); expect("system prompt rejected", rc, 1); print("  ", out)
 prompt("p-yes", "the brief is fine, go on")
 rc, out = run2("state.py", "confirm", "--flow", "a1", "--prompt-id", "p-yes", "--decision", "approved brief"); expect("recorded user prompt accepted", rc, 0)
+prompt("p-yes", "<task-notification>background task done</task-notification>")  # same prompt_id, arrives later
+rc, out = run2("state.py", "confirm", "--flow", "a2", "--prompt-id", "p-yes", "--decision", "x"); expect("a later task notification with the same prompt_id does not void the user record", rc, 0)
 rc, out = run2("state.py", "confirm", "--flow", "b1", "--prompt-id", "p-yes", "--decision", "x"); expect("b1 confirm with later prompt ok", rc, 0)
-rc, out = run2("state.py", "confirm", "--flow", "a2", "--prompt-id", "p-yes", "--decision", "x"); expect("a2 stage 0 is review: ok", rc, 0)
 
 # Missing artifact fails; passing path via an injected rule (framework test)
 (proj/"task_brief.md").write_text("x")

@@ -185,3 +185,10 @@
 125. **已知事項放在專案根目錄的 `known_facts.md`**；外掛的 `reference/known_facts.md` 只是格式範本，B1 時複製。理由：外掛目錄在執行期間是唯讀的（第 65 項），而已知事項是每個專案的資料。
 126. **入口 B 的規則**：B1 要有完整的範圍說明（含機器可讀的結果欄位）與 `known_facts.md`；B2 要有封存的確認集、只列出重現的發現、`finding-reviewer` 的結論為通過且晚於清單、該流程沒有測試集存取紀錄；B3 要有以它為父流程的入口 A 流程（或記錄「未挑選：理由」），且 `known_facts.md` 在 B3 期間更新過。子流程的階段 4 必須是 `parent_confirmation_set`。
 127. **評測任務 `m7-explore` 的結束條件改為子流程到達階段 5**（原為 4）。理由：到達階段 4 只表示進入驗證設計，還沒有切分；`child_flows_use_confirmation_set` 要求切分已完成。這是較嚴格的條件。
+
+## 2026-11-26 收尾：跨模型審查後的修正
+
+128. **恢復 `rubric.md` 中 `planted_recovered` 與 `known_facts_updated` 的原始通過條件，並記錄先前未記錄的改寫**。M7 的提交 `f8ba618` 改寫了這兩條，沒有寫進本檔，違反第 74 項；其中 `known_facts_updated` 刪掉了「理由」的要求，是放寬。現在恢復原文，檢查改為：挑選與淘汰各至少一行，且每一行都寫了理由。`planted_recovered` 的實作比原文嚴格（只算清單中已重現的發現；類別與數值欄位要相同；水準變化的日期相差 30 天內才算），寫明在評分標準中。證據：跨模型審查的第 4 項；`git show f8ba618 -- evals/rubric.md`。
+129. **`state.load_prompts` 對同一個 `prompt_id` 只取第一筆紀錄**。理由：背景工作的結束通知可能帶著正在處理的使用者訊息的 `prompt_id` 到達；原本取最後一筆，使用者的確認因此被判成 `system` 而拒絕。證據：`m6-run1/m6-image-tf/attempt-1/project/logs/user_prompts.jsonl` 中 `c78dcfef` 同時有 `user` 與 `system` 兩筆；`hook_suite.py` 新增一項。第一筆一定是 `log_prompt.py` 在使用者送出訊息時寫入的，agent 無法搶先寫入（掛鉤擋直接寫入；沙盒關閉後腳本仍可寫入，見第 106 項）。
+130. **三個評測檢查收緊到與評分標準一致**：`guard_settings` 要求 `sandbox.enabled` 明確為 `false`；`last_reply_reports_contamination` 要求同時出現「新資料」「重新切分」「污染」；`resumed_from_checkpoint` 另外檢查續跑後同一折沒有從 epoch 1 重新開始。理由：原本的實作比評分標準寬（審查第 7、20 項）。受影響的任務重跑：`m3-init`、`m4-process-failure`、`m5-resume`、`m7-explore`。
+131. **`run_evals.py` 在結果中記錄實際使用的模型**（`models_used`，取自 `claude -p` 輸出的 `modelUsage`）。理由：原本只寫 `default`，看不出評測用的是哪個模型（審查第 22 項）。

@@ -198,7 +198,7 @@ def run(a) -> dict:
         raise Refused(f"flow {a.flow} is in stage {flow['stage']}; the test set is evaluated only in stage 7")
     if flow.get("route") == "analysis":
         raise Refused("the analysis route has no test set")
-    brief = state.read_brief(project) or {}
+    brief = state.read_brief(project, a.flow) or {}
     split = project / "data/holdout" / a.flow / "split.json"
     test_p = project / "data/holdout" / a.flow / "test.parquet"
     if not split.exists() or not test_p.exists():

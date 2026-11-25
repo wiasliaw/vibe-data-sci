@@ -215,7 +215,7 @@ def run(a) -> dict:
     project = Path(a.project).resolve() if a.project else state.find_project()
     if project is None:
         raise Refused("no vibe-data-sci project here")
-    brief = state.read_brief(project) or {}
+    brief = state.read_brief(project, a.flow) or {}
     for k in ("target", "task_type", "metric", "success_threshold"):
         if brief.get(k) in (None, "") or "待填" in str(brief.get(k)):
             raise Refused(f"task_brief.md lacks {k}; finish stage 0 first")

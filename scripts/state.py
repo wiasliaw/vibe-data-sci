@@ -153,8 +153,17 @@ def read_block(path: Path, tag: str) -> dict | None:
         return None
 
 
-def read_brief(project: Path) -> dict | None:
-    return read_block(project / BRIEF_REL, "vds-brief")
+def brief_path(project: Path, flow: str | None = None) -> Path:
+    """task_brief_<flow>.md when it exists (several flows in one project), else task_brief.md."""
+    if flow:
+        p = project / f"task_brief_{flow}.md"
+        if p.exists():
+            return p
+    return project / BRIEF_REL
+
+
+def read_brief(project: Path, flow: str | None = None) -> dict | None:
+    return read_block(brief_path(project, flow), "vds-brief")
 
 
 def get_flow(data: dict, flow_id: str) -> dict:

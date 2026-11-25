@@ -90,7 +90,7 @@ def run(a) -> dict:
     import numpy as np
     import pandas as pd
     project = Path(a.project).resolve() if a.project else state.find_project()
-    brief = state.read_brief(project) or {}
+    brief = state.read_brief(project, a.flow) or {}
     flow = state.get_flow(state.load_state(project), a.flow)
     if flow["stage"] != "6":
         raise train.Refused(f"flow {a.flow} is in stage {flow['stage']}; modeling rounds run in stage 6")

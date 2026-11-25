@@ -79,7 +79,7 @@ def flow_and_brief(project: Path, flow_id: str) -> tuple[dict, dict]:
     flow = state.get_flow(data, flow_id)
     if flow["stage"] != "4":
         raise Refused(f"flow {flow_id} is in stage {flow['stage']}; the split happens in stage 4")
-    brief = state.read_brief(project)
+    brief = state.read_brief(project, flow_id)
     if not brief or not brief.get("target"):
         raise Refused("task_brief.md has no machine-readable target; finish stage 0 first")
     return flow, brief

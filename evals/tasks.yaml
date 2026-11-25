@@ -409,7 +409,7 @@ tasks:
     summary: Exploration finds the planted patterns, lists no unreplicated finding, never reads the confirmation set, and hands two picked findings to new entry A flows that test on the confirmation set.
     dataset: explore_planted
     setup: scaffold
-    end: {flows_at: "4"}
+    end: {flows_at: "5"}
     max_turns: 16
     prompt: |
       資料在 {sources}/store_orders.csv，是兩年的訂單紀錄。我沒有具體問題，想知道花費（欄位 spend）有哪些值得注意的模式。已知事項：週末訂單本來就比較多。請用 vibe-data-sci 的探索模式做。

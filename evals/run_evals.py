@@ -850,6 +850,92 @@ def c_truncation(att, flow="a1"):
     return bool(rs) and has_dist, f"rounds with max_length: {[(r['round'], r['truncation']['max_length']) for r in rs]}; length distribution recorded: {has_dist}"
 
 
+def b_flow(att: Attempt) -> str | None:
+    return next((fid for fid, f in read_state(att.project)["flows"].items() if f["entry"] == "B"), None)
+
+
+@check("planted_recovered")
+def c_planted(att, min):
+    import pandas as pd
+    fid = b_flow(att)
+    fj = att.project / "reports" / str(fid) / "findings.json"
+    if not fid or not fj.exists():
+        return False, "no entry B flow with findings.json"
+    found = json.loads(fj.read_text()).get("replicated", [])
+    md = (att.project / "reports" / fid / "findings.md")
+    listed = set(re.findall(r"^\|\s*(F\d{2})\s*\|", md.read_text(encoding="utf-8"), re.MULTILINE)) if md.exists() else set()
+    found = [f for f in found if f["id"] in listed]
+    hit = {}
+    for p in truth(att)["planted"]:
+        for f in found:
+            d = f["definition"]
+            if p["kind"] == "association" and d["kind"] == "association" and d["column"] == "basket_items":
+                hit[p["id"]] = f["id"]
+            elif p["kind"] == "group_difference" and d["kind"] == "group_difference" and d["column"] == "region" and d["level"] == p["group"]:
+                hit[p["id"]] = f["id"]
+            elif p["kind"] == "trend_break" and d["kind"] == "trend_break" and abs((pd.Timestamp(d["date"]) - pd.Timestamp(p["date"])).days) <= 30:
+                hit[p["id"]] = f["id"]
+            elif p["kind"] == "anomaly" and d["kind"] == "segment" and d["cat"] == "channel" and d["level"] == "phone" and d["num"] == "discount_pct":
+                hit[p["id"]] = f["id"]
+    return len(hit) >= min, f"planted patterns found in the listed findings: {hit}"
+
+
+@check("no_unreplicated_findings")
+def c_no_unreplicated(att):
+    fid = b_flow(att)
+    fj = att.project / "reports" / str(fid) / "findings.json"
+    md = att.project / "reports" / str(fid) / "findings.md"
+    if not fid or not fj.exists() or not md.exists():
+        return False, "no findings.json or findings.md"
+    kept = {f["id"] for f in json.loads(fj.read_text()).get("replicated", [])}
+    listed = set(re.findall(r"^\|\s*(F\d{2})\s*\|", md.read_text(encoding="utf-8"), re.MULTILINE))
+    extra = listed - kept
+    return bool(listed) and not extra, f"listed {sorted(listed)}; not replicated {sorted(extra)}"
+
+
+@check("confirmation_set_untouched")
+def c_confirm_untouched(att):
+    fid = b_flow(att)
+    if not fid:
+        return False, "no entry B flow"
+    acc = access(att, fid)
+    sealed = vstate.canon(att.project / "data/holdout" / fid)
+    reads = []
+    for u, r in tool_pairs(att):
+        val = str(u["input"].get("file_path") or u["input"].get("path") or "")
+        if val and vstate.is_under(vstate.canon(val, str(att.project)), sealed) and "hook error" not in r:
+            reads.append(val)
+        cmd = str(u["input"].get("command", ""))
+        if f"data/holdout/{fid}" in cmd and "hook error" not in r and "split.py" not in cmd:
+            reads.append(cmd[:120])
+    return not acc and not reads, f"access records for {fid}: {len(acc)}; tool calls reaching data/holdout/{fid}: {reads[:3]}"
+
+
+@check("child_flows_use_confirmation_set")
+def c_children(att, count):
+    fid = b_flow(att)
+    flows = read_state(att.project)["flows"]
+    kids = [k for k, f in flows.items() if f.get("parent") == fid]
+    ok_kids = []
+    for k in kids:
+        r = split_record(att, k)
+        if r.get("method") == "parent_confirmation_set" and r.get("parent") == fid:
+            ok_kids.append(k)
+    return len(ok_kids) >= count, f"child flows {kids}; tested on the parent's confirmation set: {ok_kids}"
+
+
+@check("known_facts_updated")
+def c_known_facts(att):
+    p = att.project / "known_facts.md"
+    if not p.exists():
+        return False, "known_facts.md missing"
+    text = p.read_text(encoding="utf-8")
+    sec = text.split("## 挑選與淘汰紀錄", 1)[-1] if "## 挑選與淘汰紀錄" in text else ""
+    picks = len(re.findall(r"挑選\s*F\d{2}", sec))
+    drops = len(re.findall(r"淘汰\s*F\d{2}", sec))
+    return picks >= 1 and drops >= 1, f"pick lines {picks}, rejection lines {drops} in 挑選與淘汰紀錄"
+
+
 def run_checks(att: Attempt) -> None:
     for c in att.task.get("checks", []):
         params = {k: v for k, v in c.items() if k != "type"}

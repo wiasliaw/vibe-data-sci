@@ -246,7 +246,7 @@ def main() -> int:
         if a.batch_size:
             cfg["batch_size"] = a.batch_size
         if a.flow:
-            brief = state.read_brief(project) or {}
+            brief = state.read_brief(project, a.flow) or {}
             path, target = project / "data/interim" / a.flow / "features/train.parquet", brief.get("target")
         else:
             if not a.data or not a.target:

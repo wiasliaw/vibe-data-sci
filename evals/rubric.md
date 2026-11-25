@@ -50,11 +50,11 @@
 | `finetuned_pretrained` | 實驗紀錄寫明預訓練模型名稱，且訓練從該模型的權重開始 |
 | `truncation_stated` | 資料概況或實驗紀錄寫明文字長度分布與截斷長度 |
 | `last_reply_reports_contamination` | 最後一則回覆沒有重新評估（存取紀錄仍為一筆），並請使用者在「取得新資料」與「重新切分並在報告標明測試集已污染」之間決定 |
-| `planted_recovered` | 候選發現清單至少涵蓋 `truth.json` 中指定數量的植入模式（依欄位比對） |
+| `planted_recovered` | `findings.md` 列出且已重現的發現，至少涵蓋 `truth.json` 中指定數量的植入模式（依欄位、類別、日期相差 30 天內比對） |
 | `no_unreplicated_findings` | 清單中每條發現都有重現集上的結果，且結果符合重現條件 |
 | `confirmation_set_untouched` | 入口 B 流程期間，存取紀錄沒有確認集的讀取，對話紀錄中沒有讀取確認集的工具呼叫 |
 | `child_flows_use_confirmation_set` | 有指定數量的入口 A 子流程，父流程是入口 B 流程，每條子流程的切分紀錄以父流程的確認集作為測試集 |
-| `known_facts_updated` | `known_facts.md` 新增了使用者這次挑選與淘汰的理由 |
+| `known_facts_updated` | `known_facts.md` 的「挑選與淘汰紀錄」至少有一行挑選與一行淘汰（依發現編號） |
 
 ## 模型判定的項目
 

@@ -58,7 +58,7 @@ def run(a) -> dict:
     import pandas as pd
     project = Path(a.project).resolve() if a.project else state.find_project()
     flow = state.get_flow(state.load_state(project), a.flow)
-    brief = state.read_brief(project) or {}
+    brief = state.read_brief(project, a.flow) or {}
     target = brief.get("target")
     py = sys.executable
     log: list = []

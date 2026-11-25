@@ -97,11 +97,12 @@ def _sha256(p: Path) -> str:
     return h.hexdigest()
 
 
-def snapshots(ctx: Ctx, stage: str = "1") -> list[str]:
+def snapshots(ctx: Ctx, stage: str | None = None) -> list[str]:
+    stage = stage or ("B2" if ctx.flow.get("entry") == "B" else "1")
     return [a for a in ctx.artifacts(stage) if a.startswith("data/raw/") and a.endswith(".parquet")]
 
 
-@rule("1")
+@rule("1", "B2")
 def snapshot_with_source_record(ctx: Ctx) -> list[str]:
     """Stage 1 exit: a snapshot exists with its source record (SPEC 5), unchanged and read-only."""
     import json
@@ -139,13 +140,14 @@ def snapshot_with_source_record(ctx: Ctx) -> list[str]:
 TODO_MARK = "（待填）"
 
 
-@rule("2")
+@rule("2", "B2")
 def profile_report_complete(ctx: Ctx) -> list[str]:
-    """Stage 2 exit: a profile report and suspicion list for every snapshot, fully filled in (SPEC 5)."""
+    """Stage 2 exit (and part of B2): a profile report and suspicion list for every snapshot, fully filled in (SPEC 5)."""
     import json
-    reports = [a for a in ctx.artifacts("2") if a.startswith("reports/profile_") and a.endswith(".md")]
+    st = "B2" if ctx.flow.get("entry") == "B" else "2"
+    reports = [a for a in ctx.artifacts(st) if a.startswith("reports/profile_") and a.endswith(".md") and not a.endswith("_media.md")]
     if not reports:
-        return ["stage 2 needs reports/profile_<name>.md registered with state.py add-artifact"]
+        return [f"stage {st} needs reports/profile_<name>.md registered with state.py add-artifact"]
     out, profiled = [], set()
     for a in reports:
         md_p = ctx.path(a)
@@ -164,7 +166,7 @@ def profile_report_complete(ctx: Ctx) -> list[str]:
         dropped = [x["id"] for x in prof.get("suspicions", []) if f"| {x['id']} |" not in sus_part]
         if dropped:
             out.append(f"{a} dropped suspicions found by profile.py: {', '.join(dropped)}; keep every one and say how it is handled")
-    for snap in snapshots(ctx, "1"):
+    for snap in snapshots(ctx):
         if Path(snap).name not in profiled:
             out.append(f"snapshot {snap} has no profile report")
     return out
@@ -242,11 +244,12 @@ def verdict(p: Path) -> str | None:
 @rule("0")
 def brief_complete(ctx: Ctx) -> list[str]:
     """Stage 0 exit: task_brief.md has goal, metric, success criterion and constraints (SPEC 5)."""
-    if state.BRIEF_REL not in ctx.artifacts("0"):
-        return ["register task_brief.md with state.py add-artifact in stage 0"]
-    p = ctx.project / state.BRIEF_REL
-    out = unfilled(p, "task_brief.md")
-    b = state.read_brief(ctx.project)
+    p = state.brief_path(ctx.project, ctx.flow_id)
+    rel = str(p.relative_to(ctx.project))
+    if rel not in ctx.artifacts("0"):
+        return [f"register {rel} with state.py add-artifact in stage 0 (task_brief_{ctx.flow_id}.md when the project has several flows)"]
+    out = unfilled(p, rel)
+    b = state.read_brief(ctx.project, ctx.flow_id)
     if b is None:
         return out + ["task_brief.md has no valid machine-readable block (<!-- vds-brief:begin --> ... <!-- vds-brief:end -->)"]
     tt = b.get("task_type")
@@ -281,7 +284,7 @@ def route_chosen(ctx: Ctx) -> list[str]:
     r = ctx.flow.get("route")
     if r not in state.ROUTES:
         return [f"set the route with state.py set-route (one of {', '.join(state.ROUTES)})"]
-    tt = (state.read_brief(ctx.project) or {}).get("task_type")
+    tt = (state.read_brief(ctx.project, ctx.flow_id) or {}).get("task_type")
     if tt in ROUTE_FOR_TASK and r not in ROUTE_FOR_TASK[tt]:
         return [f"route {r} does not fit task_type {tt} (allowed: {sorted(ROUTE_FOR_TASK[tt])})"]
     return []
@@ -310,7 +313,9 @@ def holdout_sealed(ctx: Ctx) -> list[str]:
         out.append(f"{rec['group_values_in_both']} values of {rec['group']} are in both sets")
     if rec.get("method") == "time" and not rec.get("time_ordered", False):
         out.append("time split record does not confirm test rows are later than development rows")
-    brief = state.read_brief(ctx.project) or {}
+    if ctx.flow.get("parent") and rec.get("method") != "parent_confirmation_set":
+        out.append("this flow came from an exploration; its test set must be the parent's confirmation set (split.py --from-parent)")
+    brief = state.read_brief(ctx.project, ctx.flow_id) or {}
     if (brief.get("task_type") == "forecast" or ctx.flow.get("route") == "timeseries") and rec.get("method") != "time":
         out.append("a forecast needs a time-ordered split (split_time.py); a random split lets the model see the future")
     if brief.get("group_column") and rec.get("method") not in ("group", "parent_confirmation_set") and brief.get("task_type") != "forecast":
@@ -359,7 +364,7 @@ def modeling_stopped(ctx: Ctx) -> list[str]:
         return [f"experiments/{ctx.flow_id}/rounds.jsonl has no rounds; train with train.py"]
     if not rounds[0].get("baseline"):
         out.append("round 1 is not a baseline model")
-    mr = (state.read_brief(ctx.project) or {}).get("max_rounds", 10)
+    mr = (state.read_brief(ctx.project, ctx.flow_id) or {}).get("max_rounds", 10)
     if len(rounds) > mr:
         out.append(f"{len(rounds)} rounds exceed max_rounds {mr}")
     st = read_json(ctx.project / "experiments" / ctx.flow_id / "status.json")
@@ -438,6 +443,85 @@ def delivered(ctx: Ctx) -> list[str]:
             out.append(f"{py.relative_to(ctx.project)} changed after the run; run run_notebook.py again")
     out += unfilled(flow_report(ctx, "summary.md"), f"reports/{ctx.flow_id}/summary.md")
     out += holdout_references(ctx.project)
+    return out
+
+
+# ---------------------------------------------------------------- entry B: exploration
+
+@rule("B1")
+def scope_defined(ctx: Ctx) -> list[str]:
+    """B1 exit: scope_brief.md complete with an outcome column; known_facts.md in the project (SPEC 6)."""
+    p = ctx.project / f"scope_brief_{ctx.flow_id}.md"
+    p = p if p.exists() else ctx.project / "scope_brief.md"
+    out = []
+    if str(p.relative_to(ctx.project)) not in ctx.artifacts("B1"):
+        out.append(f"register {p.name} with state.py add-artifact in B1")
+    out += unfilled(p, p.name)
+    sc = state.read_block(p, "vds-scope")
+    if not sc or not sc.get("outcome") or "待填" in str(sc.get("outcome")):
+        out.append(f"{p.name} has no machine-readable outcome (<!-- vds-scope:begin --> ... <!-- vds-scope:end -->)")
+    if not (ctx.project / "known_facts.md").exists():
+        out.append("known_facts.md is missing in the project root; copy it from the data-exploration skill's reference/")
+    return out
+
+
+@rule("B2")
+def findings_replicated_and_reviewed(ctx: Ctx) -> list[str]:
+    """B2 exit: confirmation set sealed, every listed finding replicated, findings reviewed (SPEC 6)."""
+    import re
+    out = []
+    rec = read_json(ctx.project / "experiments" / ctx.flow_id / "exploration_split.json")
+    if not rec:
+        return ["experiments/<flow>/exploration_split.json is missing; run scan.py split before scanning"]
+    conf = ctx.project / rec.get("confirm_file", "")
+    try:
+        if not conf.is_file():
+            out.append("the sealed confirmation set is missing")
+    except PermissionError:
+        out.append("cannot see data/holdout (permission denied)")
+    fj = read_json(ctx.project / "reports" / ctx.flow_id / "findings.json")
+    if not fj:
+        return out + ["reports/<flow>/findings.json is missing; run scan.py scan and replicate.py"]
+    md = ctx.project / "reports" / ctx.flow_id / "findings.md"
+    out += unfilled(md, f"reports/{ctx.flow_id}/findings.md")
+    if md.exists():
+        listed = set(re.findall(r"^\|\s*(F\d{2})\s*\|", md.read_text(encoding="utf-8"), re.MULTILINE))
+        kept = {f["id"] for f in fj.get("replicated", [])}
+        extra = sorted(listed - kept)
+        if extra:
+            out.append(f"findings.md lists {extra}, which did not replicate; only replicated findings may be listed")
+    rv = ctx.project / "reports" / ctx.flow_id / "finding_review.md"
+    v = verdict(rv)
+    if v is None:
+        out.append(f"reports/{ctx.flow_id}/finding_review.md has no verdict; ask the finding-reviewer agent")
+    elif v != VERDICT_PASS:
+        out.append(f"finding review did not pass ({v})")
+    elif md.exists() and not newer_than(rv, [md]):
+        out.append("findings.md changed after the review; review again")
+    acc = ctx.project / state.ACCESS_REL
+    if acc.exists() and any(_json.loads(l).get("flow") == ctx.flow_id for l in acc.read_text().splitlines() if l.strip()):
+        out.append("the confirmation set of this exploration was evaluated; entry B never reads it")
+    return out
+
+
+@rule("B3")
+def picks_recorded(ctx: Ctx) -> list[str]:
+    """B3 exit: the user's picks became entry A flows, and the reasons were added to known_facts.md (SPEC 6)."""
+    import datetime as dt
+    out = []
+    kids = [f for f in ctx.data["flows"].values() if f.get("parent") == ctx.flow_id]
+    none_picked = any(str(d.get("text", "")).startswith("未挑選") for d in ctx.flow.get("decisions", []))
+    if not kids and not none_picked:
+        out.append("no entry A flow has this flow as parent; create one per picked finding (state.py new-flow --entry A --parent ...), "
+                   "or record `state.py note --text \"未挑選：<理由>\"`")
+    kf = ctx.project / "known_facts.md"
+    entered = state.stage_entered_at(ctx.flow)
+    if not kf.exists():
+        out.append("known_facts.md is missing")
+    elif entered:
+        t = dt.datetime.fromtimestamp(kf.stat().st_mtime, dt.timezone.utc).isoformat()
+        if t <= entered:
+            out.append("known_facts.md was not updated in B3; add the reasons for each pick and rejection")
     return out
 
 

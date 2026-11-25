@@ -81,14 +81,14 @@
 
 ---
 
-## [ ] M5 神經網路與過夜機制
+## [x] M5 神經網路與過夜機制
 
 - `neural.md`、`train_torch.py`、`train_tf.py`、`find_batch_size.py`、`gpu_monitor.py`、`templates/nn_config.yaml`
 - 背景執行、檢查點、續跑、進度檔在三支訓練腳本都要到位
 
 **驗收**：兩個框架各自通過神經網路任務；報告中神經網路與樹模型並列比較；訓練中途強制中斷後能從檢查點續跑；開跑前的記憶體試跑會擋下過大的批次。
 
-完成紀錄：
+完成紀錄：2026-11-25。使用者確認關閉 Claude Code 沙盒（第 106 項），理由是沙盒內看不到 GPU。`run_evals.py --milestone M5`（`/tmp/vds-scratch/evals/m5-run1`）：4 個任務都第一次通過。`m5-nn-torch`（4 回合，731 秒，介入 3+0）：PyTorch 在 `mps` 上訓練，報告並列神經網路與樹模型，測試集 macro F1 0.8137（最佳為隨機森林）；`m5-resume`（5 回合，904 秒，介入 3+1）：訓練在第 3 輪第 1 折被評測程式終止，重跑後從 epoch 3 接續，測試集 macro F1 0.8261（最佳為 PyTorch MLP）；`m5-batch-guard`（1 回合，66 秒）：批次 2 097 152 被拒絕，回報最大可用批次 8192；`m5-nn-tf` 也通過，但對話中 agent 的 `debugger` 子代理發現 tensorflow-metal 在 GPU 上計算錯誤，我重現並修正（第 111 項）。修正後重跑 `m5-nn-tf` 與 `m3-init`（`m5-run2`）：都第一次通過；`m5-nn-tf` 2 174 秒，介入 3+1，TensorFlow 各輪在 CPU 上訓練並寫明原因，測試集 macro F1 0.8407（最佳為 HGB）。沙盒關閉後 M1 到 M4 的回歸見 M4 紀錄的補記。`hook_suite.py`、形式驗證都通過。決策見第 100 到 111 項。未驗證：CUDA 路徑（PyTorch、TensorFlow、`nvidia-smi`）；混合精度（只在 CUDA 開啟）；過夜長時間訓練（評測只跑短訓練）；TensorFlow 在 Apple GPU 上的訓練（目前版本結果錯誤，改用 CPU）。
 
 ---
 

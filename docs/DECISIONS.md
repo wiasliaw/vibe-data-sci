@@ -173,3 +173,5 @@
 116. **影像與文字的第 1 輪是 `train.py --model dummy`**，它不檢查特徵是否為數值；`smoke_test.py` 在這兩條路徑跳過數值檢查。理由：特徵是路徑或文字，基準只看類別分布。
 117. **各路徑的階段規則**：`forecast` 必須依時間切分；任務說明有 `group_column` 時必須依群組切分；`timeseries` 的階段 6 要有 `naive` 與 `seasonal_naive` 兩輪；`image`、`text` 的階段 6 要有記錄預訓練模型的一輪。
 118. **`profile_media.py` 的疑點編號為 M01 起**，與 `profile.py` 的 S01、data-profiler 的 A01 分開。影像：尺寸、色彩模式、無法開啟的檔案、內容雜湊的重複（分同群組內與跨群組）；文字：字元與字數分布、空白、重複。實測：`image_fashion` 植入的 40 張重複影像全部找到，且都在同一來源內。
+119. **測試集與 smoke test 的評分略過目標值為缺值的列，並記錄評分列數**（`evaluate_holdout.score_predictions`，`smoke_test.py` 共用）。理由：M6 評測 `m6-timeseries` 兩次都卡在階段 5：CO2 開發集有 59 個缺值，smoke test 抽到其中 8 列，評分拒絕計算；`backtest.py` 本來就略過缺值。agent 正確地沒有修改外掛，也沒有為了通過而調整抽樣列數。
+120. **資料有來源欄位時，`group_column` 必須填**（任務說明與影像、文字附檔的寫法）。理由：`m6-text-torch` 第一次評測中 agent 沒有填，階段 4 隨機切分，157 個 `sender_domain` 同時出現在兩邊；第二次有填，通過。階段 4 的規則只能在 `group_column` 有值時檢查，所以由文件要求填寫。

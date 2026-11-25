@@ -78,11 +78,19 @@ def append_access(project: Path, rec: dict) -> None:
 
 
 def score_predictions(brief: dict, y_true, pred) -> dict:
-    """Score a predictions frame from src/predict.py against the true target."""
+    """Score a predictions frame from src/predict.py against the true target.
+
+    Rows whose true target is missing are not scored (a time series can have gaps);
+    the result says how many rows were scored.
+    """
     import numpy as np
+    import pandas as pd
     sys.path.insert(0, str(PLUGIN_ROOT / "skills/model-training/scripts"))
     import train
     metric = brief["metric"]
+    keep = pd.Series(y_true).reset_index(drop=True).notna().to_numpy()
+    y_true = pd.Series(y_true).reset_index(drop=True)[keep]
+    pred = pred.reset_index(drop=True)[keep]
     proba_cols = [c for c in pred.columns if c.startswith("proba_")]
     proba = classes = None
     if metric == "roc_auc":
@@ -91,8 +99,9 @@ def score_predictions(brief: dict, y_true, pred) -> dict:
         classes = np.array([c[len("proba_"):] for c in proba_cols], dtype=object)
         proba = pred[proba_cols].to_numpy(dtype=float)
         y_cmp = np.asarray(y_true).astype(str)
-        return {"metric": metric, "value": train.metric_value(metric, y_cmp, None, proba, list(classes),
-                                                                None if brief.get("positive_class") is None else str(brief["positive_class"]))}
+        return {"metric": metric, "rows_scored": int(keep.sum()), "rows_missing_target": int((~keep).sum()),
+                "value": train.metric_value(metric, y_cmp, None, proba, list(classes),
+                                            None if brief.get("positive_class") is None else str(brief["positive_class"]))}
     yp = pred["prediction"].to_numpy()
     yt = np.asarray(y_true)
     if brief["task_type"] in train.CLASSIFICATION:
@@ -100,7 +109,8 @@ def score_predictions(brief: dict, y_true, pred) -> dict:
         pos = None if brief.get("positive_class") is None else str(brief["positive_class"])
     else:
         yp, yt, pos = yp.astype(float), yt.astype(float), None
-    return {"metric": metric, "value": train.metric_value(metric, yt, yp, None, None, pos)}
+    return {"metric": metric, "rows_scored": int(keep.sum()), "rows_missing_target": int((~keep).sum()),
+            "value": train.metric_value(metric, yt, yp, None, None, pos)}
 
 
 def sandbox_cmd(project: Path, tmp: Path, argv: list[str]) -> list[str]:

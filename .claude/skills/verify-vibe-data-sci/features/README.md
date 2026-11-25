@@ -9,3 +9,6 @@ One file per user-facing feature. Each lists its journeys and the end state that
 | Protected state and settings | `guard-state.md` | M1 |
 | Stage gate | `stage-gate.md` | M1 |
 | Review confirmation | `review-confirmation.md` | M1 |
+| Project init | `init.md` | M3 |
+| Data access (snapshots) | `data-access.md` | M3 |
+| Data profiling | `data-profiling.md` | M3 |

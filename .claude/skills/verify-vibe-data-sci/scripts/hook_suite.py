@@ -17,6 +17,8 @@ ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 ap.add_argument("--python", default="python3", help="interpreter for hooks (default: python3, as Claude Code runs them)")
 ap.add_argument("--work", help="parent dir for disposable projects")
 ap.add_argument("--keep", action="store_true", help="keep the disposable projects")
+ap.add_argument("--data-python", default=str(Path.home() / ".cache/vibe-data-sci/py312/bin/python"),
+                help="interpreter with pandas for the data-script cases (default: the eval venv)")
 args = ap.parse_args()
 WORK = Path(args.work or tempfile.mkdtemp(prefix="vds-suite-")); WORK.mkdir(parents=True, exist_ok=True)
 PY = args.python
@@ -207,6 +209,68 @@ rc, out = run2("state.py", "confirm", "--flow", "a1", "--prompt-id", "p-yes", "-
 rc, out = run2("state.py", "set-route", "--flow", "a1", "--route", "tabular"); expect("route only in stage 3", rc, 1)
 d = json.loads((proj/"logs/workflow_state.json").read_text()); print("a1 history:", [h["stage"] for h in d["flows"]["a1"]["history"]])
 rc, out = run2("check_stage.py", "--list-rules"); expect("list rules", rc, 0); print("  ", out)
+
+print("== data scripts and stage 1-2 rules")
+DPY = args.data_python
+if not Path(DPY).exists():
+    expect("data interpreter exists (pass --data-python)", False, True)
+else:
+    import stat as _st
+    dp = Path(tempfile.mkdtemp(prefix="vds-m3-", dir=WORK))
+    r = subprocess.run(["python3", str(REPO/"scripts/probe_env.py"), "--python", DPY, "--project", str(dp), "--write"], capture_output=True, text=True)
+    expect("probe_env --write", r.returncode, 0)
+    r = subprocess.run(["python3", str(REPO/"scripts/scaffold.py"), "--project", str(dp)], capture_output=True, text=True)
+    expect("scaffold", r.returncode, 0)
+    r2 = json.loads(subprocess.run(["python3", str(REPO/"scripts/scaffold.py"), "--project", str(dp)], capture_output=True, text=True).stdout)
+    expect("scaffold rerun changes nothing", (r2["created"], r2["changed"]), ([], []))
+    sb = json.loads((dp/".claude/settings.json").read_text())["sandbox"]
+    expect("settings: sandbox on, no unsandboxed retry", (sb["enabled"], sb["allowUnsandboxedCommands"]), (True, False))
+    expect("settings: denyRead holdout", "./data/holdout" in sb["filesystem"]["denyRead"], True)
+    csv = dp.parent / "src.csv"
+    csv.write_text("id,grp,x,y\n" + "\n".join(f"{i},{'A' if i % 2 else 'a '},{i * 1.5},{i % 2}" for i in range(60)) + "\n1,A,1.5,1\n")
+    snap = lambda *a: subprocess.run([DPY, str(REPO/"skills/data-access/scripts/snapshot.py"), "--project", str(dp), *a], capture_output=True, text=True)
+    r = snap("--name", "t", "--source-type", "csv", "--location", str(csv))
+    expect("snapshot csv", r.returncode, 0)
+    expect("snapshot is read-only", bool((dp/"data/raw/t.parquet").stat().st_mode & (_st.S_IWUSR | _st.S_IWGRP | _st.S_IWOTH)), False)
+    expect("snapshot name is immutable", snap("--name", "t", "--source-type", "csv", "--location", str(csv)).returncode, 1)
+    db = dp.parent / "src.db"
+    import sqlite3 as _sq
+    with _sq.connect(db) as con:
+        con.execute("create table t(a int)"); con.execute("insert into t values (1),(2)")
+    for q in ("DELETE FROM t", "WITH x AS (SELECT 1) DELETE FROM t", "SELECT 1; DROP TABLE t", "SELECT * INTO u FROM t", "UPDATE t SET a=0"):
+        expect(f"snapshot refuses {q!r}", snap("--name", "q", "--source-type", "sqlite", "--location", str(db), "--sql", q).returncode, 1)
+    expect("snapshot sqlite SELECT", snap("--name", "q", "--source-type", "sqlite", "--location", str(db), "--sql", "SELECT a FROM t").returncode, 0)
+    (dp/"data/holdout/a1").mkdir(parents=True, exist_ok=True); (dp/"data/holdout/a1/h.csv").write_text("a\n1\n")
+    expect("snapshot refuses a holdout source", snap("--name", "h", "--source-type", "csv", "--location", str(dp/"data/HOLDOUT/a1/h.csv")).returncode, 1)
+    r = subprocess.run([DPY, str(REPO/"skills/data-access/scripts/estimate_size.py"), "--project", str(dp), "--source-type", "csv", "--location", str(csv), "--budget-mb", "1"], capture_output=True, text=True)
+    expect("estimate_size full under budget", json.loads(r.stdout).get("recommendation"), "full")
+    r = subprocess.run([DPY, str(REPO/"skills/data-profiling/scripts/profile.py"), "--project", str(dp), "--input", str(dp/"data/raw/t.parquet"), "--target", "y"], capture_output=True, text=True)
+    expect("profile.py", r.returncode, 0)
+    kinds = {x.split()[1] for x in json.loads(r.stdout)["suspicions"]}
+    expect("profile finds duplicates and format variants", {"duplicate_rows", "format_inconsistent"} <= kinds, True)
+    st_ = lambda *a: subprocess.run(["python3", str(REPO/"scripts/state.py"), "--project", str(dp), *a], capture_output=True, text=True)
+    st_("new-flow", "--entry", "A", "--flow", "a1")
+    sf = dp/"logs/workflow_state.json"; d = json.loads(sf.read_text()); d["flows"]["a1"]["stage"] = "1"
+    d["flows"]["a1"]["history"].append({"stage": "1", "entered_at": "1970-01-01T00:00:00+00:00"}); sf.write_text(json.dumps(d))
+    importlib.reload(check_stage)
+    r = check_stage.check(dp, "a1"); expect("stage 1 fails with no snapshot registered", r["passed"], False)
+    st_("add-artifact", "--flow", "a1", "--path", str(dp/"data/raw/t.parquet"))
+    r = check_stage.check(dp, "a1"); expect("stage 1 passes with a recorded read-only snapshot", (r["passed"], r["failures"]), (True, []))
+    os.chmod(dp/"data/raw/t.parquet", 0o644)
+    r = check_stage.check(dp, "a1"); expect("stage 1 fails when the snapshot is writable", r["passed"], False)
+    with open(dp/"data/raw/t.parquet", "ab") as f: f.write(b"x")
+    r = check_stage.check(dp, "a1"); expect("stage 1 fails when the snapshot changed", any("sha256" in x for x in r["failures"]), True)
+    d = json.loads(sf.read_text()); d["flows"]["a1"]["stage"] = "2"; d["flows"]["a1"]["history"].append({"stage": "2", "entered_at": "1970-01-01T00:00:01+00:00"}); sf.write_text(json.dumps(d))
+    st_("add-artifact", "--flow", "a1", "--path", str(dp/"reports/profile_t.md"))
+    head = "\n".join((dp/"reports/profile_t.md").read_text().splitlines()[:6])
+    expect("report header carries no fill marker", "（待填）" in head, False)
+    r = check_stage.check(dp, "a1"); expect("stage 2 fails while （待填） remains", any("（待填）" in x for x in r["failures"]), True)
+    md = dp/"reports/profile_t.md"; txt = md.read_text().replace("（待填）", "filled")
+    md.write_text(txt.replace("| S01 |", "| X01 |"))
+    r = check_stage.check(dp, "a1"); expect("stage 2 fails when a suspicion is dropped", any("dropped" in x for x in r["failures"]), True)
+    md.write_text(txt)
+    r = check_stage.check(dp, "a1"); fl = [x for x in r["failures"] if "review point" not in x]
+    expect("stage 2 rules pass on a complete report (review confirmation still required)", fl, [])
 
 print("FAILURES:", fails)
 if not fails and not args.keep and not args.work:

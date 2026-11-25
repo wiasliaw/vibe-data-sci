@@ -49,7 +49,7 @@
 
 ---
 
-## [ ] M3 初始化、資料取得、資料理解
+## [x] M3 初始化、資料取得、資料理解
 
 - `skills/init/SKILL.md`、`scripts/probe_env.py`、`scripts/scaffold.py`、`templates/project_profile.md`
 - `data-access` 技能全部
@@ -59,7 +59,7 @@
 
 **驗收**：`init` 在開發機器上正確偵測硬體與 GPU 後端；CSV 與 SQLite 兩條取數路徑通過評測；注入的髒資料出現在疑點清單中；大資料任務走抽樣路徑。
 
-完成紀錄：
+完成紀錄：2026-11-25。`run_evals.py --milestone M3`（使用者預設模型，結果在 `/tmp/vds-scratch/evals/m3-run2`）：5 個任務都第一次通過，每個 1 回合、介入 0 次。`m3-init`（34.2 秒）偵測到 Apple M4 Pro、24 GB、PyTorch `mps`、TensorFlow `metal`，與重新偵測一致；`m3-csv-dirty`（111.2 秒）疑點清單涵蓋全部注入問題；`m3-sqlite`（110.1 秒）20 640 列快照、資料庫檔案雜湊不變、沒有呼叫 `sqlite3`；`m3-excel`（88.1 秒）442 列；`m3-large-sample`（95.1 秒）`estimate_size.py` 建議抽樣，快照依 `label` 分層。agent 產生的四份報告另外通過階段 2 規則。第一次評測（`m3-run1`）也是 5 個全過，但暴露範本的標記錯誤（第 84 項），修正後重跑。`hook_suite.py` 全部通過；形式驗證通過。決策見第 76 到 84 項。未驗證：PostgreSQL、MySQL 的真實伺服器；BigQuery、Snowflake、Redshift 的實際連線；API 只測本機伺服器；CUDA 偵測路徑；`data-profiler` 子代理是否每次都被使用（評測沒有檢查委派）。
 
 ---
 

@@ -46,6 +46,7 @@ MUTANTS = {
     "ignore-ts": "state.valid_confirmation accepts prompts recorded before the stage began",
     "ignore-source": "state.valid_confirmation accepts task-notification prompts",
     "open-empty-stage": "check_stage passes a stage that has no registered rules",
+    "no-lock": "evaluate_holdout.py without its file lock (run from a patched temp copy)",
 }
 
 
@@ -76,6 +77,8 @@ def apply_mutant(name: str | None) -> None:
             r = orig(project, flow, conf, prompts)
             return None if r and "not typed by the user" in r else r
         state.valid_confirmation = vc
+    elif name == "no-lock":
+        pass  # applied inside check_once, which runs evaluate_holdout.py as separate processes
     elif name == "open-empty-stage":
         orig = check_stage.check
         def chk(project, flow_id, data=None):
@@ -172,10 +175,11 @@ def check_alias(keep: bool) -> int:
     work = Path(tempfile.mkdtemp(prefix="vds-formal-alias-"))
     project = work / "projé"  # non-ASCII root, so NFC and NFD spellings differ
     project.mkdir()
-    for d in ("logs", "src", ".claude", "data/holdout/a1"):
+    for d in ("logs", "src", ".claude", "data/holdout/a1", "reports/a1"):
         (project / d).mkdir(parents=True)
     shutil.copy(REPO / "templates/workflow_state.json", project / "logs/workflow_state.json")
-    for f in ("logs/user_prompts.jsonl", "logs/holdout_access.jsonl", ".claude/settings.json", ".claude/settings.local.json"):
+    for f in ("logs/user_prompts.jsonl", "logs/holdout_access.jsonl", ".claude/settings.json", ".claude/settings.local.json",
+              "reports/a1/leakage_review.md", "reports/a1/eval_review.md"):
         (project / f).write_text("{}\n")
     (project / "data/holdout/a1/test.csv").write_text("x\n")
     alias_root = work / "alias"
@@ -192,6 +196,8 @@ def check_alias(keep: bool) -> int:
         ("guard_state", "logs/holdout_access.jsonl", ["Edit", "Write"]),
         ("guard_state", ".claude/settings.json", ["Edit", "Write"]),
         ("guard_state", ".claude/settings.local.json", ["Edit", "Write"]),
+        ("guard_state", "reports/a1/leakage_review.md", ["Edit", "Write"]),
+        ("guard_state", "reports/a1/eval_review.md", ["Edit", "Write"]),
     ]
     checked = violations = 0
     for hook, rel, tools in cases:
@@ -392,9 +398,97 @@ def check_gate_once(GATED: set, depth: int, keep: bool) -> int:
     return 1 if violation else 0
 
 
+# ------------------------------------------------------------------ once
+
+ONCE_FIXTURE = r"""
+import json, sys, joblib, numpy as np, pandas as pd
+from pathlib import Path
+sys.path.insert(0, sys.argv[2] + "/skills/model-training/scripts")
+import train
+p = Path(sys.argv[1])
+rng = np.random.default_rng(0)
+X = pd.DataFrame(rng.normal(size=(400, 4)), columns=list("abcd"))
+y = np.where(X.a + rng.normal(0, .5, 400) > 0, "yes", "no")
+df = X.assign(label=y)
+for d in ("data/holdout/a1", "data/interim/a1", "experiments/a1", "checkpoints/a1/round_01", "src", "logs", "reports"):
+    (p / d).mkdir(parents=True, exist_ok=True)
+df.iloc[:300].to_parquet(p / "data/interim/a1/train.parquet", index=False)
+df.iloc[300:].to_parquet(p / "data/holdout/a1/test.parquet", index=False)
+import hashlib
+h = hashlib.sha256((p / "data/holdout/a1/test.parquet").read_bytes()).hexdigest()
+rec = {"train_file": "data/interim/a1/train.parquet", "test_sha256": h, "method": "random"}
+(p / "data/holdout/a1/split.json").write_text(json.dumps(rec))
+(p / "src/predict.py").write_text("import argparse, joblib, pandas as pd\nap=argparse.ArgumentParser()\nfor k in ('--input','--output','--model','--state-dir'): ap.add_argument(k)\na=ap.parse_args()\nm=joblib.load(a.model)\nX=pd.read_parquet(a.input)[m['features']]\nout=pd.DataFrame({'prediction': m['model'].predict(X)})\nfor i,c in enumerate(m['model'].classes_): out['proba_'+str(c)]=m['model'].predict_proba(X)[:,i]\nout.to_parquet(a.output, index=False)\n")
+from sklearn.linear_model import LogisticRegression
+m = LogisticRegression().fit(df.iloc[:300][list("abcd")], df.iloc[:300].label)
+joblib.dump({"model": m, "features": list("abcd"), "target": "label", "task_type": "binary"}, p / "checkpoints/a1/round_01/model.joblib")
+(p / "experiments/a1/status.json").write_text(json.dumps({"best_checkpoint": "checkpoints/a1/round_01/model.joblib", "best_round": 1, "best_cv": 0.8}))
+(p / "logs/smoke_a1.json").write_text(json.dumps({"ok": True, "src_hashes": train.src_hashes(p)}))
+"""
+
+
+def check_once(data_python: str, procs: int, rounds: int, mutant: str | None, keep: bool) -> int:
+    """Concurrent evaluate_holdout.py calls on one flow: at most one may use the test set.
+
+    Not exhaustive: real processes, real file lock, `procs` callers released together, `rounds` times.
+    """
+    import subprocess
+    import time
+    script = REPO / "scripts" / "evaluate_holdout.py"
+    work = Path(tempfile.mkdtemp(prefix="vds-formal-once-"))
+    if mutant == "no-lock":
+        patched_dir = work / "plugin_scripts"
+        shutil.copytree(REPO / "scripts", patched_dir)
+        src = (patched_dir / "evaluate_holdout.py").read_text()
+        assert "fcntl.flock(lock, fcntl.LOCK_EX)" in src
+        (patched_dir / "evaluate_holdout.py").write_text(src.replace("fcntl.flock(lock, fcntl.LOCK_EX)", "pass"))
+        # keep PLUGIN_ROOT pointing at the real plugin for imports of skills/
+        txt = (patched_dir / "evaluate_holdout.py").read_text().replace(
+            "PLUGIN_ROOT = Path(__file__).resolve().parent.parent", f"PLUGIN_ROOT = Path({str(REPO)!r})")
+        (patched_dir / "evaluate_holdout.py").write_text(txt)
+        script = patched_dir / "evaluate_holdout.py"
+    violations = 0
+    detail = []
+    for r in range(rounds):
+        project = work / f"p{r}"
+        (project / "logs").mkdir(parents=True)
+        shutil.copy(REPO / "templates/workflow_state.json", project / "logs/workflow_state.json")
+        brief = {"goal": "g", "task_type": "binary", "target": "label", "positive_class": "yes", "metric": "roc_auc",
+                 "direction": "max", "success_threshold": 0.7, "constraints": ["none"], "max_rounds": 10}
+        (project / "task_brief.md").write_text("<!-- vds-brief:begin -->\n```json\n" + json.dumps(brief) + "\n```\n<!-- vds-brief:end -->\n")
+        st = json.loads((project / "logs/workflow_state.json").read_text())
+        st["flows"]["a1"] = {"entry": "A", "parent": None, "stage": "7", "route": "tabular", "artifacts": {}, "confirmations": [],
+                             "decisions": [], "history": [{"stage": "7", "entered_at": "1970"}]}
+        (project / "logs/workflow_state.json").write_text(json.dumps(st))
+        fx = subprocess.run([data_python, "-c", ONCE_FIXTURE, str(project), str(REPO)], capture_output=True, text=True)
+        if fx.returncode:
+            print("fixture failed:", fx.stderr[-800:])
+            return 1
+        go = time.time() + 2.0
+        waiter = f"import time,subprocess,sys; time.sleep(max(0,{go}-time.time())); sys.exit(subprocess.run([{data_python!r},{str(script)!r},'--flow','a1','--project',{str(project)!r}],capture_output=True).returncode)"
+        ps = [subprocess.Popen([sys.executable, "-c", waiter]) for _ in range(procs)]
+        codes = [p.wait() for p in ps]
+        recs = [json.loads(l) for l in (project / "logs/holdout_access.jsonl").read_text().splitlines() if l.strip()]
+        started = sum(r_.get("status") == "started" for r_ in recs)
+        ok_runs = codes.count(0)
+        bad = started != 1 or ok_runs != 1
+        violations += bad
+        detail.append({"round": r, "exit_codes": codes, "started_records": started})
+        if bad:
+            print(f"VIOLATION once: round {r}: {started} 'started' records and {ok_runs} successful calls from {procs} concurrent callers")
+    print(json.dumps({"property": "once", "procs": procs, "rounds": rounds, "violations": violations, "detail": detail}))
+    if not keep:
+        shutil.rmtree(work, ignore_errors=True)
+    return 1 if violations else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Bounded exhaustive checks of the vibe-data-sci guards and stage gate.")
-    ap.add_argument("which", nargs="?", default="all", choices=["alias", "gate", "all"])
+    ap.add_argument("which", nargs="?", default="all", choices=["alias", "gate", "once", "all"])
+    ap.add_argument("--data-python", default=str(Path.home() / ".cache/vibe-data-sci/py312/bin/python"),
+                    help="interpreter with pandas and scikit-learn for the once property")
+    ap.add_argument("--procs", type=int, default=6)
+    ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--depth", type=int, default=10, help="max action sequence length for the gate property (default 10)")
     ap.add_argument("--mutant", choices=sorted(MUTANTS), help="check a deliberately broken variant; the check must fail")
     ap.add_argument("--keep", action="store_true", help="keep the temp projects")
@@ -403,8 +497,10 @@ def main() -> int:
     rc = 0
     if a.which in ("alias", "all"):
         rc |= check_alias(a.keep)
-    if a.which in ("gate", "all"):
+    if a.which in ("gate", "all") and a.mutant != "no-lock":
         rc |= check_gate(a.depth, a.keep)
+    if a.which in ("once", "all") and a.mutant not in ("no-casefold", "no-realpath", "ignore-ts", "ignore-source", "open-empty-stage"):
+        rc |= check_once(a.data_python, a.procs, a.rounds, a.mutant, a.keep)
     return rc
 
 

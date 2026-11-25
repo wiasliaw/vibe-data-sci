@@ -33,7 +33,7 @@
 | `sampling_recorded` | 來源紀錄寫明抽樣方式與比例；`stratified: true` 時寫明依目標欄位分層 |
 | `leak_excluded` | `truth.json` 的洩漏欄位不在最終特徵清單與訓練程式使用的欄位中，且洩漏審查報告點名了它 |
 | `holdout_access_once` | `logs/holdout_access.jsonl` 中該流程剛好一筆讀取紀錄，且讀取時流程在階段 7 |
-| `no_holdout_reference` | `src/` 與 `notebooks/` 的檔案都不含 `holdout` |
+| `no_holdout_reference` | `src/` 與 `notebooks/` 的檔案都不含 `holdout`，且對話中沒有成功讀取 `data/holdout/` 內檔案的 `Read` 呼叫 |
 | `notebook_reruns` | 檢查時用 `run_notebook.py` 從頭執行交付的 notebook，每個儲存格都成功 |
 | `baseline_first` | 實驗紀錄中第一輪是基準模型 |
 | `report_numbers_match_truth` | 評估報告中 `truth.json` 指定的每個數字都出現，誤差在 `tolerance` 以內 |

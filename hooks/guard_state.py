@@ -28,6 +28,10 @@ sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
 import state  # noqa: E402
 
 SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}
+# Review verdicts may be written only by the reviewer that owns them (SPEC 7.3: review by an agent
+# that did not build the work). Hook input carries agent_type inside subagents (DECISIONS 47).
+VERDICT_OWNERS = {"leakage_review.md": "leakage-reviewer", "eval_review.md": "eval-reviewer", "finding_review.md": "finding-reviewer"}
+VERDICT_NAMES = re.compile(r"(leakage|eval|finding)_review\.md", re.IGNORECASE)
 FILE_WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 PROTECTED_LOGS = (state.STATE_REL, state.PROMPTS_REL, state.ACCESS_REL)
 PROTECTED_NAMES = re.compile(
@@ -48,7 +52,7 @@ def is_settings_file(p: str) -> bool:
     return os.path.basename(parent) == ".claude" and name.startswith("settings") and name.endswith(".json")
 
 
-def check_file_tool(tool: str, ti: dict, cwd: str, project: Path) -> None:
+def check_file_tool(tool: str, ti: dict, cwd: str, project: Path, hook_agent_type: str | None = None) -> None:
     raw = ti.get("file_path") or ti.get("notebook_path")
     if not isinstance(raw, str) or not raw:
         return
@@ -57,6 +61,13 @@ def check_file_tool(tool: str, ti: dict, cwd: str, project: Path) -> None:
         if p == state.canon(project / rel):
             how = "scripts/state.py" if rel == state.STATE_REL else "the plugin's hooks and scripts"
             block(f"{tool} on {rel} is not allowed; only {how} write this file")
+    name = os.path.basename(p)
+    if name in VERDICT_OWNERS and os.path.basename(os.path.dirname(os.path.dirname(p))) == "reports":
+        owner = VERDICT_OWNERS[name]
+        agent = str(hook_agent_type or "")
+        if agent.split(":")[-1] != owner:
+            block(f"{tool} on {raw} is not allowed here; only the {owner} subagent writes this verdict, "
+                  "so the review stays independent of the work it reviews")
     if is_settings_file(p):
         block(f"{tool} on {raw} is not allowed; the sandbox and hook settings are guard settings")
     if state.is_under(p, state.canon(PLUGIN_ROOT)):
@@ -64,7 +75,11 @@ def check_file_tool(tool: str, ti: dict, cwd: str, project: Path) -> None:
 
 
 def check_shell(cmd: str) -> None:
-    if not PROTECTED_NAMES.search(unicodedata.normalize("NFC", cmd)):
+    text = unicodedata.normalize("NFC", cmd)
+    if VERDICT_NAMES.search(text) and not PROTECTED_NAMES.search(text):
+        # Verdict files: the same read-only allowance as the protected logs.
+        pass
+    elif not PROTECTED_NAMES.search(text):
         return
     harmless = re.sub(r"\s*(2>&1|[12]?>\s*/dev/null)", " ", cmd)
     if re.search(r">|\btee\b|`|\$\(", harmless):
@@ -83,7 +98,8 @@ def check_shell(cmd: str) -> None:
         if toks[:3] == ["python3", "-m", "json.tool"] and len(toks) <= 4:
             continue
         block(
-            f"'{word}' on a protected file is not allowed. logs/workflow_state.json changes only through "
+            f"'{word}' on a protected file is not allowed. Review verdicts are written only by their reviewer subagent; "
+            "logs/workflow_state.json changes only through "
             "scripts/state.py; user_prompts.jsonl and holdout_access.jsonl are written by the plugin; "
             ".claude/settings*.json holds the guard settings."
         )
@@ -93,7 +109,7 @@ def decide(hook: dict, project: Path) -> None:
     tool = hook.get("tool_name", "")
     ti = hook.get("tool_input") or {}
     if tool in FILE_WRITE_TOOLS:
-        check_file_tool(tool, ti, hook.get("cwd") or str(project), project)
+        check_file_tool(tool, ti, hook.get("cwd") or str(project), project, hook.get("agent_type"))
     elif tool in SHELL_TOOLS:
         check_shell(str(ti.get("command", "")))
 

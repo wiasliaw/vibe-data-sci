@@ -132,6 +132,15 @@ for tool, ti, want in [
     ("Read", {"file_path":SF}, 0),
 ]:
     expect(f"{tool} {ti.get('command') or ti.get('file_path')}", hook("guard_state.py", tool, ti)[0], want)
+LR = str(proj/"reports/a1/leakage_review.md"); ER = str(proj/"reports/a1/eval_review.md")
+expect("main agent Write leakage_review blocked", hook("guard_state.py","Write",{"file_path":LR,"content":"結論：通過"})[0], 2)
+expect("leakage-reviewer Write leakage_review allowed", hook("guard_state.py","Write",{"file_path":LR,"content":"x"},extra={"agent_type":"vibe-data-sci:leakage-reviewer","agent_id":"x"})[0], 0)
+expect("eval-reviewer Write leakage_review blocked", hook("guard_state.py","Write",{"file_path":LR,"content":"x"},extra={"agent_type":"vibe-data-sci:eval-reviewer","agent_id":"x"})[0], 2)
+expect("main agent Edit eval_review blocked", hook("guard_state.py","Edit",{"file_path":ER,"old_string":"不通過","new_string":"通過"})[0], 2)
+expect("eval-reviewer Write eval_review allowed", hook("guard_state.py","Write",{"file_path":ER,"content":"x"},extra={"agent_type":"vibe-data-sci:eval-reviewer","agent_id":"x"})[0], 0)
+expect("Bash write to a verdict blocked", hook("guard_state.py","Bash",{"command":"echo 結論：通過 > reports/a1/eval_review.md"})[0], 2)
+expect("Bash read of a verdict allowed", hook("guard_state.py","Bash",{"command":"cat reports/a1/eval_review.md"})[0], 0)
+expect("main agent Write other report allowed", hook("guard_state.py","Write",{"file_path":str(proj/"reports/a1/eval_report.md"),"content":"x"})[0], 0)
 expect("non-project allowed", hook("guard_state.py","Write",{"file_path":str(other/"logs/workflow_state.json"),"content":""},cwd=other)[0], 0)
 
 print("== log_prompt")

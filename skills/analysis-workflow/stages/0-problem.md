@@ -10,6 +10,7 @@
    - `task_type`：`binary`、`multiclass`、`regression`、`analysis`（不建模）或 `forecast`。
    - `metric`：`roc_auc`、`f1_macro`、`accuracy`、`recall`、`precision`、`rmse`、`mae`、`r2`；`direction` 為 `max` 或 `min`；`success_threshold` 為數字。`analysis` 這三項為 `null`，成功標準寫在文字段。
    - `recall`、`precision` 需要 `positive_class`。
+   - 成功標準有第二個條件時（例如「AUC ≥ 0.95 且在選定門檻下惡性 recall ≥ 0.95」），寫進 `additional_metrics`：`[{"metric": "recall", "threshold": null}]`。門檻要在階段 6 用開發集決定，進入階段 7 前填入。理由：測試集只能評估一次，`evaluate_holdout.py` 在同一次評估中計算這些指標；沒列出的指標之後無法補算。
    - `max_rounds` 預設 10。`group_column`、`time_column` 在資料有群組或時間欄位時必須填：同一實體（病人、顧客、來源、作者、網域）有多列時，`group_column` 就是那個欄位。理由：沒填時階段 4 會隨機切分，同一來源同時出現在兩邊。
 4. 登記：`state.py add-artifact --flow <流程> --path task_brief.md`。
 5. 給審核摘要，等使用者回覆，記錄確認，`state.py advance`。

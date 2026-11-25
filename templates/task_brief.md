@@ -36,6 +36,7 @@
   "success_threshold": "（待填：數字）",
   "constraints": ["（待填）"],
   "max_rounds": 10,
+  "additional_metrics": [],
   "group_column": null,
   "time_column": null
 }

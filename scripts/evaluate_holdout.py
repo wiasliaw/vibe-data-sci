@@ -113,6 +113,36 @@ def score_predictions(brief: dict, y_true, pred) -> dict:
             "value": train.metric_value(metric, yt, yp, None, None, pos)}
 
 
+def additional_scores(brief: dict, y_true, pred) -> list[dict]:
+    """Metrics listed in task_brief.md `additional_metrics`, computed in the same single evaluation.
+
+    Each entry is {"metric": name, "threshold": number or null}. With a threshold on a binary task,
+    the positive class is predicted when proba_<positive_class> >= threshold (a decision threshold
+    chosen on the development set before stage 7); otherwise the `prediction` column is used.
+    """
+    import numpy as np
+    out = []
+    for spec in brief.get("additional_metrics") or []:
+        m, thr = spec.get("metric"), spec.get("threshold")
+        b = dict(brief, metric=m)
+        p = pred
+        if thr is not None and brief.get("task_type") == "binary" and brief.get("positive_class") is not None:
+            pos = str(brief["positive_class"])
+            col = f"proba_{pos}"
+            if col not in pred.columns:
+                out.append({"metric": m, "threshold": thr, "error": f"{col} is missing in the predictions"})
+                continue
+            other = [c[len("proba_"):] for c in pred.columns if c.startswith("proba_") and c != col]
+            neg = other[0] if other else "other"
+            p = pred.assign(prediction=np.where(pred[col].to_numpy() >= float(thr), pos, neg))
+        try:
+            s = score_predictions(b, y_true, p)
+            out.append({"metric": m, "threshold": thr, "value": round(s["value"], 6)})
+        except Exception as e:  # noqa: BLE001
+            out.append({"metric": m, "threshold": thr, "error": f"{type(e).__name__}: {e}"[:300]})
+    return out
+
+
 def sandbox_cmd(project: Path, tmp: Path, argv: list[str]) -> list[str]:
     proj = os.path.realpath(project)
     t = os.path.realpath(tmp)
@@ -240,6 +270,7 @@ def run(a) -> dict:
             if pred is None:
                 raise Refused("src/predict.py failed on the test set: " + " | ".join(err or []))
             score = score_predictions(brief, test[target], pred)
+            extra = additional_scores(brief, test[target], pred)
             if brief.get("task_type") == "forecast":
                 base = forecast_baselines(project, a.flow, brief, dev, test)
             else:
@@ -249,6 +280,7 @@ def run(a) -> dict:
                 "baseline": {k: (round(v, 6) if isinstance(v, float) else v) for k, v in base.items()},
                 "success_threshold": brief.get("success_threshold"),
                 "meets_success": bool(train.meets(score["metric"], score["value"], brief["success_threshold"])),
+                "additional": extra,
                 "cv_best": status.get("best_cv"),
                 "diagnostics": {"feature_rows_in_both_sets": srec.get("feature_rows_in_both"),
                                 "group_values_in_both_sets": srec.get("group_values_in_both"),

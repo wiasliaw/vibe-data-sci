@@ -1,0 +1,16 @@
+# Neural network settings for train_torch.py and train_tf.py (the same keys for both).
+# Copy to experiments/<flow>/nn_round_<N>.yaml. Each round changes one value and says which in --change.
+hidden_sizes: [256, 128]    # units per hidden layer
+activation: relu            # relu | gelu | tanh
+dropout: 0.1                # after each hidden layer
+batch_norm: false
+learning_rate: 0.001        # Adam
+weight_decay: 0.0
+batch_size: 512             # checked by the memory trial before training starts
+epochs: 30                  # upper bound; early stopping usually ends sooner
+patience: 5                 # epochs without improvement on the inner validation split
+val_fraction: 0.1           # inner validation split taken from each fold's training rows
+mixed_precision: auto       # auto: on for CUDA only (not verified on real hardware); true | false
+device: auto                # auto (from project_profile.md) | cuda | mps | gpu | cpu
+memory_fraction: 0.6        # share of device memory the memory trial may plan for
+seed: 0

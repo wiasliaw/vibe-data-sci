@@ -38,7 +38,8 @@ PROTECTED_NAMES = re.compile(
     r"workflow_state\.json|user_prompts\.jsonl|holdout_access\.jsonl|\.claude/settings[\w.-]*\.json",
     re.IGNORECASE,
 )
-READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "wc", "jq", "grep", "rg", "ls", "stat", "file", "diff"}
+READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "wc", "jq", "grep", "rg", "ls", "stat", "file", "diff",
+                  "cd", "echo", "printf", "cut", "sort", "uniq", "column", "tr", "nl", "true", "pwd"}
 SEGMENT_SPLIT = re.compile(r"\|\||&&|[;|&\n]")
 
 
@@ -94,6 +95,10 @@ def check_shell(cmd: str) -> None:
             block("the command names a protected file and cannot be parsed")
         word = os.path.basename(toks[0]) if toks else ""
         if word in READ_ONLY_CMDS and "-i" not in toks and "--in-place" not in toks:
+            continue
+        # A lone call of the plugin's state.py may name a verdict file (add-artifact only stats it).
+        if word.startswith("python") and len(toks) > 1 and state.canon(toks[1]) == state.canon(PLUGIN_ROOT / "scripts/state.py") \
+                and not PROTECTED_NAMES.search(seg):
             continue
         if toks[:3] == ["python3", "-m", "json.tool"] and len(toks) <= 4:
             continue

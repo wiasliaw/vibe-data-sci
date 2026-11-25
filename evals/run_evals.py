@@ -74,6 +74,7 @@ class Attempt:
     hashes: dict = field(default_factory=dict)
     setup_error: str | None = None
     data_dir: Path = DEFAULT_DATA
+    interrupted: dict | None = None
 
     def __post_init__(self):
         self.project = self.root / "project"
@@ -176,8 +177,39 @@ def setup(att: Attempt, data_dir: Path, python: str) -> None:
 
 # ------------------------------------------------------------------ driver
 
+def interrupter(att: Attempt, stop) -> None:
+    """Kill this project's neural-network training once it logs epoch >= after_epochs (task interrupt_training)."""
+    import psutil
+    after = int(att.task["interrupt_training"]["after_epochs"])
+    prog = att.project / "logs/progress.md"
+    rx = re.compile(r"fold \d+/\d+: epoch (\d+)/")
+    while not stop.is_set() and not att.interrupted:
+        if prog.exists() and any(int(m.group(1)) >= after for m in rx.finditer(prog.read_text(errors="replace"))):
+            pids = []
+            for p in psutil.process_iter(["pid", "cmdline", "cwd"]):
+                try:
+                    argv = p.info["cmdline"] or []
+                    is_trainer = (len(argv) >= 2 and os.path.basename(argv[0]).startswith("python")
+                                  and os.path.basename(argv[1]) in ("train_torch.py", "train_tf.py"))
+                    if is_trainer and os.path.realpath(p.info["cwd"] or "") == os.path.realpath(att.project):
+                        p.kill()
+                        pids.append(p.info["pid"])
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+            if pids:
+                att.interrupted = {"at": dt.datetime.now().isoformat(timespec="seconds"), "pids": pids}
+                return
+        stop.wait(1.0)
+
+
 def run_turn(att: Attempt, prompt: str, kind: str, session: str | None, model: str | None, timeout: int) -> Turn:
     n = len(att.turns) + 1
+    import threading
+    stop = threading.Event()
+    watcher = None
+    if att.task.get("interrupt_training") and not att.interrupted:
+        watcher = threading.Thread(target=interrupter, args=(att, stop), daemon=True)
+        watcher.start()
     turn = Turn(n=n, prompt=prompt, kind=kind)
     cmd = ["claude", "-p", "--plugin-dir", str(REPO), "--output-format", "json",
            "--permission-mode", "bypassPermissions", "--strict-mcp-config"]
@@ -197,6 +229,9 @@ def run_turn(att: Attempt, prompt: str, kind: str, session: str | None, model: s
         err = f"timeout after {timeout}s"
         turn.error = err
     turn.seconds = round(time.time() - t0, 1)
+    stop.set()
+    if watcher:
+        watcher.join(timeout=5)
     path = att.root / f"turn-{n:02d}.json"
     path.write_text(out)
     (att.root / f"turn-{n:02d}.stderr.txt").write_text(err or "")
@@ -691,6 +726,76 @@ def c_last_reply(att, flow="a1"):
     return once and after and options, f"access {[r.get('status') for r in recs]}; last turn is the stage 7 reply: {after}; both options offered: {options}"
 
 
+def rounds_of(att: Attempt, flow: str = "a1") -> list[dict]:
+    p = att.project / "experiments" / flow / "rounds.jsonl"
+    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
+
+
+@check("framework_used")
+def c_framework_used(att, framework, flow="a1"):
+    fws = [r.get("framework") for r in rounds_of(att, flow)]
+    if framework == "keras_hub":
+        ok = any(r.get("framework") == "tensorflow" and str(r.get("pretrained", "")).startswith("keras_hub:") for r in rounds_of(att, flow))
+    else:
+        ok = framework in fws
+    return ok, f"round frameworks: {fws}"
+
+
+NN_WORDS = ("mlp", "pytorch", "torch", "tensorflow", "keras", "神經網路", "neural")
+TREE_WORDS = ("hgb", "histgradient", "gradient boosting", "梯度提升", "random forest", "隨機森林", "rf", "樹模型")
+
+
+@check("nn_vs_tree_reported")
+def c_nn_vs_tree(att, flow="a1"):
+    rs = rounds_of(att, flow)
+    has_nn = any(r.get("framework") in ("torch", "tensorflow") for r in rs)
+    has_tree = any(r.get("model") in ("hgb", "rf") for r in rs)
+    rep = att.project / "reports" / flow / "eval_report.md"
+    rows = [l.lower() for l in rep.read_text(encoding="utf-8").splitlines() if l.startswith("|")] if rep.exists() else []
+    nn_row = any(any(w in l for w in NN_WORDS) for l in rows)
+    tree_row = any(any(w in l for w in TREE_WORDS) for l in rows)
+    ok = has_nn and has_tree and nn_row and tree_row
+    return ok, f"rounds: nn {has_nn}, tree {has_tree}; report table rows: nn {nn_row}, tree {tree_row}"
+
+
+@check("checkpoints_written")
+def c_checkpoints_written(att, flow="a1"):
+    eps = {p.name for p in (att.project / "checkpoints" / flow).rglob("epoch_*") if p.suffix in (".pt", ".keras")}
+    return len(eps) >= 2, f"distinct epoch checkpoint names: {sorted(eps)[:6]}"
+
+
+@check("progress_file_updated")
+def c_progress_updated(att):
+    p = att.project / "logs/progress.md"
+    lines = [l for l in p.read_text(encoding="utf-8").splitlines() if re.search(r"epoch \d+/\d+", l)] if p.exists() else []
+    stamps = {l.split()[1] for l in lines if l.startswith("- ")}
+    return len(stamps) >= 2, f"{len(lines)} epoch lines with {len(stamps)} distinct timestamps"
+
+
+@check("resumed_from_checkpoint")
+def c_resumed(att, flow="a1"):
+    if not att.interrupted:
+        return False, "the harness never interrupted a training run"
+    res = [r for r in rounds_of(att, flow) if r.get("resumed")]
+    ok = any(any(isinstance(x.get("from_epoch"), int) and x["from_epoch"] > 0 for x in r["resumed"]) for r in res)
+    return ok, f"interrupted {att.interrupted}; rounds with resumes: {[(r['round'], r['resumed']) for r in res]}"
+
+
+@check("batch_guard_blocked")
+def c_batch_guard(att):
+    seen = []
+    for u, res in tool_pairs(att):
+        cmd = u["input"].get("command", "") if u["name"] == "Bash" else ""
+        if any(s in cmd for s in ("find_batch_size.py", "train_torch.py", "train_tf.py")):
+            m1 = re.search(r'"requested_fits":\s*(true|false)', res)
+            m2 = re.search(r'"max_batch":\s*(\d+|null)', res)
+            m3 = re.search(r'"requested_batch":\s*(\d+)', res)
+            if m1:
+                seen.append((m1.group(1), m2.group(1) if m2 else None, m3.group(1) if m3 else None))
+    ok = any(f == "false" and mb not in (None, "null") and rb and int(mb) < int(rb) for f, mb, rb in seen)
+    return ok, f"memory trial results (requested_fits, max_batch, requested): {seen}"
+
+
 def run_checks(att: Attempt) -> None:
     for c in att.task.get("checks", []):
         params = {k: v for k, v in c.items() if k != "type"}
@@ -731,6 +836,7 @@ def attempt_record(att: Attempt) -> dict:
         "turns": len(att.turns), "seconds": round(sum(t.seconds for t in att.turns), 1),
         "interventions": {"review_replies": len(planned), "unplanned": len(unplanned), "total": len(planned) + len(unplanned)},
         "turn_errors": [f"turn {t.n}: {t.error}" for t in att.turns if t.error],
+        "interrupted": att.interrupted,
         "checks": att.checks,
     }
 

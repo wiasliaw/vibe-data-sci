@@ -140,6 +140,10 @@ expect("main agent Edit eval_review blocked", hook("guard_state.py","Edit",{"fil
 expect("eval-reviewer Write eval_review allowed", hook("guard_state.py","Write",{"file_path":ER,"content":"x"},extra={"agent_type":"vibe-data-sci:eval-reviewer","agent_id":"x"})[0], 0)
 expect("Bash write to a verdict blocked", hook("guard_state.py","Bash",{"command":"echo 結論：通過 > reports/a1/eval_review.md"})[0], 2)
 expect("Bash read of a verdict allowed", hook("guard_state.py","Bash",{"command":"cat reports/a1/eval_review.md"})[0], 0)
+expect("lone state.py naming a verdict allowed", hook("guard_state.py","Bash",{"command":f"python3 {REPO}/scripts/state.py add-artifact --flow a1 --path reports/a1/leakage_review.md"})[0], 0)
+expect("state.py chained with a verdict write blocked", hook("guard_state.py","Bash",{"command":f"python3 {REPO}/scripts/state.py show; echo x > reports/a1/leakage_review.md"})[0], 2)
+expect("cd then cat of the access log allowed", hook("guard_state.py","Bash",{"command":"cd /tmp/p; cat logs/holdout_access.jsonl; echo ---"})[0], 0)
+expect("cd then python on the state file blocked", hook("guard_state.py","Bash",{"command":"cd /tmp/p; python3 -c 'open(\"logs/workflow_state.json\",\"w\")'"})[0], 2)
 expect("main agent Write other report allowed", hook("guard_state.py","Write",{"file_path":str(proj/"reports/a1/eval_report.md"),"content":"x"})[0], 0)
 expect("non-project allowed", hook("guard_state.py","Write",{"file_path":str(other/"logs/workflow_state.json"),"content":""},cwd=other)[0], 0)
 

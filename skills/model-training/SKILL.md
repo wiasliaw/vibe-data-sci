@@ -5,7 +5,7 @@ description: Train and compare models for a vibe-data-sci flow in stage 6 - base
 
 # 模型訓練
 
-共用規則適用所有模型類型。依路徑讀附檔：表格樹模型 `tabular.md`；神經網路 `neural.md`（M5）；時間序列 `timeseries.md`（M6）；影像 `vision.md`、文字 `text.md`（M6）。
+共用規則適用所有模型類型。依路徑讀附檔：表格樹模型 `tabular.md`；神經網路 `neural.md`；時間序列 `timeseries.md`（M6）；影像 `vision.md`、文字 `text.md`（M6）。
 
 腳本在 `${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/`，一律用 `project_profile.md` 的專案直譯器 `<py>` 執行。
 
@@ -26,7 +26,8 @@ description: Train and compare models for a vibe-data-sci flow in stage 6 - base
 
 ## 過夜與長時間訓練
 
-- 先跑 smoke test；神經網路另用 `find_batch_size.py` 試跑一個批次確認記憶體（M5）。
+- 先跑 smoke test；神經網路另用 `find_batch_size.py` 試跑一個批次確認記憶體。
 - 長時間訓練用背景 Bash（`run_in_background: true`）執行，不阻塞對話。訓練期間用 `/loop` 定期讀 `logs/progress.md`，判斷繼續、提前停止或處理錯誤；背景程序結束時的通知也會喚醒你。
-- 檢查點：`train.py` 每完成一折存一次（`checkpoints/<流程>/round_<N>/fold_<k>.json`）。中斷後用完全相同的參數重跑同一輪，已完成的折會跳過。
+- 檢查點：`train.py` 每完成一折存一次（`checkpoints/<流程>/round_<N>/fold_<k>.json`）；`train_torch.py` 與 `train_tf.py` 每個 epoch 存一次。中斷後用完全相同的參數重跑同一輪，已完成的部分會跳過。
+- GPU 使用量：`gpu_monitor.py --once` 寫一行到進度檔；神經網路訓練每個 epoch 自動寫。
 - 對話必須在訓練期間保持開啟：沙盒內的背景程序在對話結束時會被終止（DECISIONS 52）。不得在 `claude -p` 中執行過夜訓練（DECISIONS 55）。

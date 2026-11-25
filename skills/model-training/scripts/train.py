@@ -139,7 +139,7 @@ def src_hashes(project: Path) -> dict:
 
 def progress(project: Path, line: str) -> None:
     p = project / "logs/progress.md"
-    head = "# 訓練進度\n\n由訓練腳本自動更新，不要手動編輯。最新的狀態在最上面。\n\n"
+    head = (PLUGIN_ROOT / "templates/progress.md").read_text(encoding="utf-8").split("{{entries}}")[0]
     old = p.read_text(encoding="utf-8").split("\n\n", 2)[-1] if p.exists() else ""
     stamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     p.parent.mkdir(parents=True, exist_ok=True)

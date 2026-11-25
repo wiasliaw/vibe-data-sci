@@ -143,3 +143,12 @@
 97. **形式驗證加入 `once` 性質**：6 個 `evaluate_holdout.py` 同時呼叫同一條流程，重複 3 輪，每輪只有一個成功、存取紀錄只有一筆 `started`。拿掉檔案鎖的突變版在 3 輪中都是 6 個全部讀了測試集。這是真實程序的壓力測試，不是窮舉。
 98. **審查結論檔只能由對應的審查子代理寫入**。`guard_state.py` 依掛鉤輸入的 `agent_type`：`reports/<流程>/leakage_review.md` 只允許 `leakage-reviewer`，`eval_review.md` 只允許 `eval-reviewer`，`finding_review.md` 只允許 `finding-reviewer`（M7）；殼層指令只能唯讀。理由：SPEC 7.3 要求由沒看過製作過程的代理審查；CLAUDE.md「能用程式強制的規則就不要只靠提示」。M4 第一次評測中，所有結論檔都由子代理寫入（對話紀錄的 `parent_tool_use_id` 指向 Agent 呼叫），這項規則把它從慣例變成強制。
 99. **修正評測檢查 `no_holdout_reference` 的誤判**。第一次 M4 評測中，`m4-tabular-clf` 與 `m4-tabular-reg` 兩次都只因這一項失敗：檢查把路徑含 `holdout` 的任何 `Read` 都算成讀測試集，包括 `scripts/evaluate_holdout.py` 原始碼與 `logs/holdout_access.jsonl`。逐筆檢查對話紀錄，沒有任何工具呼叫讀取 `data/holdout/`。修正後只計算解析後位於 `data/holdout/` 內的 `Read`。`rubric.md` 的通過條件（`src/` 與 `notebooks/` 不含 `holdout`）不變，並把「沒有讀取 `data/holdout/` 的 `Read`」明確寫進去。這不是放寬：原本的意圖就是不讀測試集，改後仍然檢查。
+
+## 2026-11-25 M5 神經網路與過夜機制（進行中）
+
+100. **掛鉤的唯讀指令清單加入 `cd`、`echo`、`printf`、`cut`、`sort`、`uniq`、`column`、`tr`、`nl`、`true`、`pwd`；單獨呼叫外掛 `state.py` 時，指令中出現審查結論檔名不算寫入**。這是第 65、98 項規則的細化，不改變它們的意圖：重導、`tee`、命令替換、`sed -i` 仍然阻擋。理由：M4 評測中這兩種唯讀操作被誤擋（`state.py add-artifact --path reports/a1/leakage_review.md`、`cd <專案>; cat logs/holdout_access.jsonl`）。`guard_holdout.py` 對 `holdout` 一詞的殼層規則（第 64 項）不變。
+101. **神經網路設定檔 `templates/nn_config.yaml`**：`hidden_sizes`、`activation`、`dropout`、`batch_norm`、`learning_rate`、`weight_decay`、`batch_size`、`epochs`、`patience`、`val_fraction`、`mixed_precision`（`auto` 只在 CUDA 開啟）、`device`、`memory_fraction`（預設 0.6）、`seed`。PyTorch 與 TensorFlow 共用同一組鍵。理由：MANIFEST 要求兩個框架的介面一致。
+102. **記憶體試跑先估計再實跑**（`find_batch_size.py`）。估計值 = 權重、梯度、Adam 兩份狀態，加一個批次的激活值；超過裝置記憶體的 `memory_fraction` 就不實跑。理由：Apple Silicon 的統一記憶體不足時，常常是開始換頁而不是報錯。實測：6 層 8192 寬、批次 2 097 152 的模型估計 1.19 TB，被拒絕；最大可用批次 8192 在 MPS 上實跑一步成功。訓練腳本開跑時再做一次，放不下就拒絕並回報最大可用批次。
+103. **神經網路每個 epoch 存檢查點，以完全相同的指令重跑即續跑**。保留最近兩個 epoch 與最佳的一個；設定不同時拒絕續跑；實驗紀錄的 `resumed` 欄記錄接續點。模型檔中的包裝類別由模組 `train_torch`、`train_tf` 建立（不是 `__main__`），`src/predict.py` 把外掛腳本資料夾加進 `sys.path` 後即可載入。實測：PyTorch 與 TensorFlow 都在第 1 折被強制終止後，從 epoch 4 與 epoch 6 接續；兩種模型檔都能在 `evaluate_holdout.py` 的作業系統沙盒中預測。
+104. **`gpu_monitor.py` 在 Apple Silicon 讀 `ioreg` 的 GPU 統計值**（使用率與使用中的記憶體），不需要 root；NVIDIA 用 `nvidia-smi`，未經實機驗證；沒有 GPU 時回傳空值，不報錯。
+105. **評測的訓練中斷由 `run_evals.py` 執行**：進度檔出現第 N 個 epoch 後，終止專案目錄下以 Python 執行 `train_torch.py` 或 `train_tf.py` 的程序。比對條件只看直譯器與腳本參數，理由：第一版以指令文字比對，把我自己的殼層也終止了。

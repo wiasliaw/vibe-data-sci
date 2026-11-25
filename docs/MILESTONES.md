@@ -6,27 +6,31 @@
 
 ---
 
-## [ ] M0 確認格式與環境
+## [x] M0 確認格式與環境
 
 - 查 Claude Code 官方文件，確認外掛、指令、技能、子代理、掛鉤的檔案格式與目錄結構
 - 與 `docs/MANIFEST.md` 的路徑比對，有差異就修正清單，並記到 `docs/DECISIONS.md`
-- 確認掛鉤能否攔截檔案讀取與指令執行（`guard_holdout.py`、`guard_sql.py` 的做法取決於此）；若做不到，提出替代方案並問使用者
-- 確認開發機器的 Python 環境
+- 確認掛鉤能否攔截檔案讀取與指令執行（`guard_holdout.py`、`guard_sql.py`、`guard_state.py` 的做法取決於此）；若做不到，提出替代方案並問使用者
+- 實測間接存取：用一支 Python 腳本在程式內讀 `data/holdout/`，記錄掛鉤是否看得到。預期看不到，這是 SPEC 7.4 多層防護的前提
+- 確認沙盒（sandbox）的 `denyRead` 能否擋 Bash 子程序的讀取、外掛能否交付這項設定（或改由 `init` 寫入使用者專案的設定檔），以及階段 7 時 `evaluate_holdout.py` 如何取得讀取權限；做不到時記錄結論並問使用者
+- 確認 `UserPromptSubmit` 掛鉤能否取得使用者訊息內容
+- 確認過夜訓練的喚醒機制：背景 Bash 結束通知、`/loop`、排程，實測後選一種
+- 確認開發機器的 Python 環境：預設 `python3` 是 3.15.0，用 `uv` 建 Python 3.12 環境；實測 PyTorch MPS、TensorFlow 加 `tensorflow-metal` 能否用 GPU、KerasHub 能否載入預訓練模型
 
-**驗收**：`docs/MANIFEST.md` 的路徑與官方格式一致；掛鉤的可行性有明確結論。
+**驗收**：`docs/MANIFEST.md` 的路徑與官方格式一致；掛鉤、沙盒、喚醒機制三項的可行性各有明確結論並記到 `docs/DECISIONS.md`；兩個框架在開發機器上的可用後端已實測。
 
-完成紀錄：
+完成紀錄：2026-11-25。Claude Code 2.1.332，Apple M4 Pro。驗收四項都已驗證，結果見 `docs/DECISIONS.md` 第 46 到 54 項。本里程碑沒有評測任務（評測集在 M2 建立）。未驗證：TF 2.20 與 `tensorflow-metal` 的相容性。
 
 ---
 
 ## [ ] M1 骨架
 
 - `.claude-plugin/plugin.json`
-- `scripts/state.py`、`scripts/check_stage.py`
-- `hooks/hooks.json`、`hooks/guard_holdout.py`、`hooks/guard_sql.py`
-- `templates/workflow_state.md`
+- `scripts/state.py`、`scripts/check_stage.py`（檢查框架與規則登錄表，各階段規則之後再加）
+- `hooks/hooks.json`、`hooks/guard_holdout.py`、`hooks/guard_sql.py`、`hooks/guard_state.py`、`hooks/log_prompt.py`
+- `templates/workflow_state.json`
 
-**驗收**：外掛可載入；用假的狀態檔測試，檢查沒過時狀態無法前進；兩支掛鉤正確放行與阻擋。
+**驗收**：外掛可載入；用假的狀態檔測試，檢查沒過時狀態無法前進；狀態檔能表示多條流程；四支掛鉤正確放行與阻擋；直接改寫狀態檔被擋；沒有引用已記錄 `prompt_id` 的確認被拒絕。
 
 完成紀錄：
 
@@ -39,7 +43,7 @@
 
 先做評測集的理由：後面每個里程碑都需要它來驗收。
 
-**驗收**：`build_datasets.py` 能產生所有任務的資料；`run_evals.py` 能列出任務並依里程碑篩選（此時任務會失敗，屬正常）。
+**驗收**：`build_datasets.py` 能產生所有任務的資料；`run_evals.py` 能列出任務並依里程碑篩選（此時任務會失敗，屬正常）；一個端對端的小任務能用 `claude -p --plugin-dir` 跑完，審核點由預寫回覆通過，結果由程式判定。
 
 完成紀錄：
 
@@ -47,10 +51,11 @@
 
 ## [ ] M3 初始化、資料取得、資料理解
 
-- `commands/init.md`、`scripts/probe_env.py`、`scripts/scaffold.py`、`templates/project_profile.md`
+- `skills/init/SKILL.md`、`scripts/probe_env.py`、`scripts/scaffold.py`、`templates/project_profile.md`
 - `data-access` 技能全部
-- `data-profiling` 技能全部、`agents/data-profiler.md`
-- 相關範本
+- `data-profiling` 技能中 `profile_media.py` 以外的全部、`agents/data-profiler.md`（`profile_media.py` 在 M6）
+- `templates/profile_report.md`
+- `check_stage.py` 加入階段 1、2 的規則
 
 **驗收**：`init` 在開發機器上正確偵測硬體與 GPU 後端；CSV 與 SQLite 兩條取數路徑通過評測；注入的髒資料出現在疑點清單中；大資料任務走抽樣路徑。
 
@@ -64,9 +69,11 @@
 - `model-training` 的 `SKILL.md`、`tabular.md`、`split.py`、`smoke_test.py`、`train.py`
 - `notebook` 技能全部
 - `agents/leakage-reviewer.md`、`agents/eval-reviewer.md`、`agents/debugger.md`
-- 相關範本
+- `scripts/evaluate_holdout.py`
+- `templates/task_brief.md`、`templates/feature_list.md`、`templates/progress.md`、`templates/eval_report.md`、`templates/summary.md`
+- `check_stage.py` 加入階段 0、3、4、5、6、7、8 的規則
 
-**驗收**：表格分類、表格迴歸、純分析三類任務通過評測；注入的洩漏欄位被抓到並排除；測試集只被使用一次；交付的 notebook 能從頭重跑；三個審核點都有停下來。
+**驗收**：表格分類、表格迴歸、純分析三類任務通過評測；注入的洩漏欄位被抓到並排除；測試集只經由 `evaluate_holdout.py` 被使用一次；`src/` 與 notebook 沒有引用 `holdout` 路徑；階段 7 審查以流程問題失敗時，agent 停下來回報，沒有重新評估；交付的 notebook 能從頭重跑；三個審核點都有停下來。
 
 完成紀錄：
 
@@ -89,8 +96,9 @@
 - `vision.md`、`text.md`、`finetune_torch.py`、`finetune_tf.py`、`dataloaders/`、`templates/finetune_config.yaml`
 - `profile_media.py`
 - `stages/3-route.md` 補齊五條路徑
+- `check_stage.py` 補齊五條路徑在階段 3 到 6 的規則
 
-**驗收**：時間序列任務依時間切分且與簡單基準比較；影像與文字任務以微調完成，同來源樣本沒有跨切分；兩個框架各自通過。
+**驗收**：時間序列任務依時間切分且與簡單基準比較；影像與文字任務以微調完成，同來源樣本沒有跨切分；兩個框架各自通過（TensorFlow 文字微調用 KerasHub）。
 
 完成紀錄：
 
@@ -100,8 +108,9 @@
 
 - `data-exploration` 技能全部、`agents/finding-reviewer.md`
 - `templates/scope_brief.md`、`templates/findings.md`
+- `check_stage.py` 加入 B1 到 B3 的規則
 
-**驗收**：合成資料中植入的模式被找回；清單中沒有無法在保留資料上重現的發現；被挑選的發現能正確銜接到階段 0。
+**驗收**：合成資料中植入的模式被找回；清單中沒有無法在重現集上重現的發現；入口 B 全程沒有讀取確認集；被挑選的發現各自建立一條入口 A 流程，且階段 4 以確認集作為測試集。
 
 完成紀錄：
 

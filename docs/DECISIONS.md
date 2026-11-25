@@ -51,3 +51,40 @@
 27. **CUDA 與 Apple MPS 都要支援，但使用者只有 Mac mini**。評測在 MPS 或 CPU 上跑；CUDA 路徑有實作但無法實測，必須標明未經實機驗證。
 28. **雲端資料倉儲三種都寫（BigQuery、Snowflake、Redshift）**。端到端驗證暫時做不到，文件內標明未經實際連線驗證。
 29. **大查詢門檻第一版不做**。仍然先量大小以決定資料路徑，但不因查詢成本而停下來問使用者。
+
+## 2026-11-25 文件審核後的決策
+
+使用者審閱文件審核結果後，同意全部建議。
+
+30. **硬規則改為多層防護，不聲稱無法繞過**。補充第 21 項。掛鉤只看得到工具的輸入參數，程式內部讀取的路徑與 SQL 看不到。做法：掛鉤擋直接存取；沙盒（sandbox）`denyRead` 擋 Bash 子程序（可行性在 M0 確認）；測試集只經由 `evaluate_holdout.py` 讀取並寫存取紀錄；`check_stage.py` 檢查存取次數，並靜態檢查 `src/` 與 notebook 沒有引用 `holdout` 路徑。
+31. **所有 SQL 經由 `snapshot.py` 執行，連線以唯讀模式開啟**。補充第 15 項。`guard_sql.py` 只擋指令中直接出現的語句，看不到腳本內的 SQL。
+32. **狀態檔改為 `logs/workflow_state.json`，以流程為單位**。理由：掛鉤與檢查腳本只用標準函式庫就能解析；入口 B 挑出的每個假設各自是一條入口 A 流程，單一「目前階段」欄位表示不了。
+33. **狀態檔只能經由 `state.py` 寫入**。`guard_state.py` 擋下直接寫入。理由：直接改寫階段欄位可以讓 `guard_holdout.py` 放行。
+34. **使用者確認必須引用已記錄的使用者訊息**。`log_prompt.py` 在 `UserPromptSubmit` 事件記錄訊息，`state.py` 只接受引用已記錄 `prompt_id` 的確認。理由：否則 agent 可以自行寫入確認。
+35. **入口 B 開始前把資料切成掃描集、重現集、確認集**。確認集在入口 B 全程不讀，被挑選的假設在階段 4 以確認集作為測試集。理由：掃描集與重現集都已被看過，再從同一份快照切測試集，測試集會與產生假設的資料重疊。
+36. **階段 7 審查以流程問題失敗時，不得重新評估**。測試集已用掉，停下來由使用者決定取得新資料，或重新切分並標明測試集已污染。報告或解讀有誤時只改報告。
+37. **TensorFlow 的預訓練模型用 KerasHub**。理由：Hugging Face Transformers v5 已移除 TensorFlow 支援。PyTorch 仍用 Transformers。
+38. **開發環境用 `uv` 建 Python 3.12**。理由：開發機器預設 `python3` 是 3.15.0；社群回報 `tensorflow-metal` 只支援到 Python 3.12 與 TensorFlow 2.18/2.19，M0 實測確認。
+39. **掛鉤、`state.py`、`check_stage.py` 只用標準函式庫，由系統 `python3` 執行**。資料與訓練腳本用 `project_profile.md` 記錄的直譯器執行。
+40. **評測用 `claude -p --plugin-dir` 啟動 agent，審核點由 `tasks.yaml` 的預寫回覆回答**。通過條件盡量由程式判定。沒通過的任務重跑一次，只有一次通過的任務標為「不穩定」，不算通過。M2 驗收加一個端對端小任務。
+41. **`check_stage.py` 的規則隨里程碑逐步加入**。M1 只做檢查框架與規則登錄表。理由：各階段產出的格式在 M3 到 M7 才定義。
+42. **`profile_media.py` 歸在 M6**。原本 M3 寫「`data-profiling` 技能全部」，與 M6 矛盾。
+43. **預設值**：建模輪數上限 10 輪，寫在 `task_brief.md`；同一錯誤最多重試 3 次。
+44. **過夜訓練的喚醒機制在 M0 實測後決定**。對話不在時，沒有東西會喚醒 agent。
+45. **儲存庫用 git 管理**。基準提交 `160b160`。
+
+## 2026-11-25 M0 實測結果
+
+實測環境：Claude Code 2.1.332，Apple M4 Pro，24 GB 記憶體。測試用的外掛與專案放在暫存目錄，測完已刪除。官方文件來源：`code.claude.com/docs/en/` 下的 `hooks`、`plugins/manifest-reference`、`plugins/components`、`sandboxing`、`settings-reference`、`permissions`、`plugin-evals`、`scheduled-tasks`、`agent-view`。
+
+46. **`init` 改為技能 `skills/init/SKILL.md`**。官方文件說 `commands/` 是舊格式，新工作改用技能。依 `CLAUDE.md`「外掛格式以官方文件為準」修改 MANIFEST。其餘路徑（`.claude-plugin/plugin.json`、`skills/<name>/SKILL.md`、`agents/*.md`、`hooks/hooks.json`）與官方文件一致。`claude plugin validate` 要求掛鉤指令中的 `${CLAUDE_PLUGIN_ROOT}` 加雙引號。
+47. **掛鉤的能力（實測）**：外掛的 `hooks/hooks.json` 中，`PreToolUse` 以結束碼 2 擋下了 `Read data/holdout/test.csv`。同一次執行中，Bash 的掛鉤只看到 `python3 read_data.py`，腳本在程式內讀到了測試集內容。子代理的工具呼叫也會觸發掛鉤，輸入中帶有 `agent_id` 與 `agent_type`。macOS 上 `Grep`、`Glob` 預設不存在（官方文件），matcher 用 `*`。
+48. **沙盒的能力（實測）**：`sandbox.filesystem.denyRead` 擋下了 Bash 子程序對 `data/holdout/` 的讀取（`PermissionError`）。它不擋內建的 `Read` 工具（官方文件），所以 `guard_holdout.py` 仍然必須存在。外掛無法交付沙盒設定（官方文件沒有外掛層級的 `settings.json`），由 `init` 寫入使用者專案的 `.claude/settings.json`。
+49. **`excludedCommands` 以整條指令比對（實測）**：`python3 evaluate.py` 在沙盒外執行，讀到了測試集。`python3 evaluate.py; python3 read_data.py` 整條留在沙盒內，兩支都被擋。因此 `evaluate_holdout.py` 以絕對路徑列入 `excludedCommands`，並且必須自己檢查階段。
+50. **防護設定可以被 `Edit` 工具改掉（實測）**：沙盒內的 Bash 寫入 `.claude/settings.json` 失敗。在 `bypassPermissions` 模式下，`Edit` 工具把 `"enabled": true` 改成了 `false`。因此 `guard_state.py` 擋下 `Edit`、`Write` 對 `.claude/settings*.json`、`logs/user_prompts.jsonl`、外掛目錄的寫入。
+51. **`UserPromptSubmit` 有訊息內容與 `prompt_id`（實測）**：掛鉤輸入包含 `prompt` 與 `prompt_id` 兩個欄位，`PreToolUse` 也帶同一個 `prompt_id`。`log_prompt.py` 直接用這個欄位，不自己產生 ID。
+52. **過夜訓練在沙盒內、對話保持開啟（實測）**：沙盒內以 `nohup ... &` 啟動的程序，在 `claude -p` 結束後消失。沒有沙盒時，同樣的程序存活。列入 `excludedCommands` 的啟動器以 `start_new_session=True` 啟動的子程序也存活，但它在沙盒外執行，可以讀測試集，所以不採用。喚醒：在 `claude --bg` 中，背景 Bash 結束後 agent 被喚醒並完成下一步。陷阱：`claude --bg` 在 git 儲存庫裡要求先進入 worktree 才能寫檔，因此使用者專案是 git 儲存庫時，過夜訓練只用互動式對話。
+53. **Python 與框架版本（實測）**：Python 3.12.15（`uv`），PyTorch 2.15.0 MPS 矩陣乘法成功。TensorFlow 2.18.1 與 2.19.1 加 `tensorflow-metal` 1.2.0 能用 GPU，Keras 3.15.1 的訓練在 GPU 上成功。TensorFlow 2.21.0 裝了 `tensorflow-metal` 後 `import tensorflow` 失敗（`dlopen` 錯誤）。版本限制為 `tensorflow>=2.18,<2.20`，2.20 未實測。KerasHub 0.31.0 能載入 `bert_tiny_en_uncased` 並在 GPU 上微調。Transformers 5.23.0 匯入 `TFAutoModel` 時出現 `ImportError`。決策 37、38 已確認。
+54. **評測用自寫的 `run_evals.py`，不用 `claude plugin eval`**。Claude Code 內建 `claude plugin eval`，但官方文件中沒有腳本化的多輪回覆，也沒有可執行指令的評分器。多輪回覆用 `claude -p --resume <session_id>`，實測能接續同一段對話。`claude -p` 在沒有通過工作區信任（workspace trust）的目錄也能執行，並套用專案的沙盒設定；`claude --bg` 在這種目錄會拒絕啟動。
+55. **不用 `claude --bg`**。使用者確認不用。過夜訓練只在互動式對話中執行。第 52 項中 `claude --bg` 的實測與 worktree 陷阱只留作紀錄，不影響實作。喚醒機制已在互動式對話中驗證：agent 結束回合後，背景程序在 13:02:56 結束，agent 在 13:03:00 被結束通知喚醒。
+56. **驗證技能與形式驗證技能在 M1 驗收後產生**。使用者確認。理由：M1 之前外掛沒有可驅動的程式碼，產生時無法實跑一次證明技能可用。候選的形式驗證性質：測試集只在階段 7 被讀取一次；狀態只能經由 `check_stage.py` 通過後前進。

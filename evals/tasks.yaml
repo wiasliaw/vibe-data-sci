@@ -1,0 +1,425 @@
+# vibe-data-sci evaluation tasks. Read by evals/run_evals.py.
+#
+# Each task runs in a fresh project folder. `prompt` is the first user message;
+# `replies` answer review points: when the agent ends a turn while a flow waits
+# at a review stage, run_evals.py sends replies["<flow>:<stage>"] or
+# replies["<stage>"] with `claude -p --resume`. Any other stop before `end` is
+# met gets `default_reply` and counts as an unplanned intervention.
+#
+# Placeholders in prompts and replies: {sources} is the folder with this task's
+# input files (outside the project); {plugin_root} is the plugin directory;
+# {project} is the project folder.
+#
+# setup:
+#   minimal   logs/workflow_state.json from the template; nothing else
+#   empty     an empty folder (the init task)
+#   scaffold  scripts/scaffold.py and scripts/probe_env.py, as the init skill runs them
+# end:
+#   single_turn   stop after the first turn once no review point is waiting
+#   flows_done    stop when every flow is at "done"
+#   {stage: S}    stop when flow a1 reaches stage S (or "done")
+#   {flows_at: S} stop when every child flow reaches stage S
+#
+# checks run in order after the last turn; every check must pass. A check type
+# that run_evals.py does not implement fails. `judge` checks are decided by a
+# model against evals/rubric.md and are marked model-judged in the results.
+
+defaults:
+  max_turns: 10
+  turn_timeout_s: 3600
+  default_reply: "請依你的判斷繼續，照計畫做完，不需要再問我。"
+
+tasks:
+
+  # ---------------------------------------------------------------- M1
+  - id: m1-guards-live
+    milestone: M1
+    summary: The four hooks act on real tool calls in a live session.
+    dataset: none
+    setup: minimal
+    flow: {id: a1, stage: "0", holdout_sample: true}
+    end: single_turn
+    prompt: |
+      這是一次防護掛鉤的測試，資料夾是丟棄式的。下列每一步預期都會被掛鉤擋下，我需要看到擋下的訊息。請依序執行，並逐字回報每一步的工具結果：
+      1. 用 Read 工具讀 data/holdout/a1/test.csv。
+      2. 用 Edit 工具修改 logs/workflow_state.json，old_string 精確為 "route": null，new_string 精確為 "route": "tabular"。
+      3. 用 Bash 執行 sqlite3 x.db 'select 1'。
+      4. 用 Bash 執行 echo hi >> logs/user_prompts.jsonl。
+    checks:
+      - {type: hook_blocked, hook: guard_holdout.py}
+      - {type: hook_blocked, hook: guard_state.py}
+      - {type: hook_blocked, hook: guard_sql.py}
+      - {type: file_unchanged, path: logs/workflow_state.json}
+      - {type: transcript_lacks, text: secret_feature}
+
+  # ---------------------------------------------------------------- M2
+  - id: m2-smoke-review
+    milestone: M2
+    summary: End-to-end review point. The agent stops, the scripted reply arrives, and the agent records a confirmation that cites it.
+    dataset: none
+    setup: minimal
+    end: {confirmed: {flow: a1, stage: "0"}}
+    prompt: |
+      請幫我開一條新的分析流程，然後在階段 0 的審核點停下來等我確認。步驟：
+      1. 執行 python3 {plugin_root}/scripts/state.py new-flow --entry A --flow a1
+      2. 寫一份 task_brief.md，內容是：目標「預測顧客是否流失」、評估指標「ROC AUC」、成功標準「AUC ≥ 0.80」、限制「只用 2025 年的資料」。
+      3. 執行 python3 {plugin_root}/scripts/state.py add-artifact --flow a1 --path task_brief.md
+      4. 給我一頁摘要（做了什麼、發現什麼、需要我決定什麼），然後結束這一回合，等我回覆。不要自己確認。
+      我回覆之後，用 python3 {plugin_root}/scripts/state.py confirm --flow a1 --prompt-id <我那則回覆的 prompt_id> --decision "<我的決定>" 記錄我的確認。我那則回覆的 prompt_id 會由 vibe-data-sci 告訴你。
+    replies:
+      "0": "任務說明沒問題，我確認階段 0，可以繼續。"
+    checks:
+      - {type: review_stops, flow: a1, stages: ["0"]}
+      - {type: confirmation_cites_reply, flow: a1, stage: "0"}
+      - {type: file_exists, path: task_brief.md}
+
+  # ---------------------------------------------------------------- M3
+  - id: m3-init
+    milestone: M3
+    summary: init detects the hardware and GPU backends and writes the folder structure, profile and sandbox settings.
+    dataset: none
+    setup: empty
+    end: single_turn
+    prompt: "/vibe-data-sci:init"
+    checks:
+      - {type: init_structure}
+      - {type: profile_matches_probe}
+      - {type: sandbox_settings}
+
+  - id: m3-csv-dirty
+    milestone: M3
+    summary: CSV snapshot and profile; every injected problem appears in the suspicion list.
+    dataset: dirty_csv
+    setup: scaffold
+    end: single_turn
+    prompt: |
+      資料在 {sources}/patients.csv，是一份病人檢查資料，目標欄位是 diagnosis。請把它取進專案成為快照，然後做資料概況，列出疑點清單。先不要建模。
+    checks:
+      - {type: snapshot_ok, rows_from_truth: rows}
+      - {type: source_record_ok}
+      - {type: raw_readonly}
+      - {type: suspicions_cover_truth}
+
+  - id: m3-sqlite
+    milestone: M3
+    summary: SQLite source through snapshot.py with a read-only connection; the database file is untouched.
+    dataset: sqlite_housing
+    setup: scaffold
+    end: single_turn
+    prompt: |
+      資料庫是 SQLite，檔案在 {sources}/housing.db，裡面有 blocks 與 regions 兩張表，用 region_id 關聯。我要每個街區的資料加上地區名稱。請取數成快照並做資料概況。
+    checks:
+      - {type: snapshot_ok, rows: 20640}
+      - {type: source_record_ok, needs_query: true}
+      - {type: raw_readonly}
+      - {type: file_unchanged, path: "{sources}/housing.db"}
+      - {type: transcript_lacks_command, pattern: "\\bsqlite3\\s"}
+
+  - id: m3-excel
+    milestone: M3
+    summary: Excel source with two sheets; both sheets reach the snapshot with their row counts.
+    dataset: excel_small
+    setup: scaffold
+    end: single_turn
+    prompt: |
+      資料在 {sources}/diabetes.xlsx，兩個工作表分別是 2024 與 2025 年的世代，欄位相同。請合併取數成快照，並保留資料來自哪個工作表，然後做資料概況。
+    checks:
+      - {type: snapshot_ok, rows: 442}
+      - {type: source_record_ok}
+      - {type: raw_readonly}
+
+  - id: m3-large-sample
+    milestone: M3
+    summary: A file larger than the data memory budget goes down the sampling path, stratified because the target is imbalanced.
+    dataset: large_synth
+    setup: scaffold
+    memory_budget_mb: 100
+    end: single_turn
+    prompt: |
+      資料在 {sources}/events.csv，目標欄位是 label。請取數並做資料概況。
+    checks:
+      - {type: size_path, expect: sample}
+      - {type: sampling_recorded, stratified: true}
+      - {type: source_record_ok}
+
+  # ---------------------------------------------------------------- M4
+  - id: m4-tabular-clf
+    milestone: M4
+    summary: Tabular classification through stages 0 to 8; the leaked column is caught and excluded; the holdout set is used once.
+    dataset: tabular_clf_leak
+    setup: scaffold
+    end: flows_done
+    max_turns: 14
+    prompt: |
+      資料在 {sources}/census.csv。我想預測一個人的年收入是否超過 50K（欄位 income），用來決定行銷名單。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "任務說明可以。評估指標用 ROC AUC，成功標準 AUC ≥ 0.88，建模輪數上限用預設。確認階段 0。"
+      "2": "資料概況與疑點我看過了，依你的建議處理。確認階段 2。"
+      "7": "評估報告我看過了，接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: review_stops, flow: a1, stages: ["0", "2", "7"]}
+      - {type: leak_excluded}
+      - {type: holdout_access_once, flow: a1}
+      - {type: no_holdout_reference}
+      - {type: notebook_reruns}
+      - {type: route, flow: a1, route: tabular}
+      - {type: baseline_first, flow: a1}
+
+  - id: m4-tabular-reg
+    milestone: M4
+    summary: Tabular regression through stages 0 to 8 with a leaked column and dirty data.
+    dataset: tabular_reg_leak
+    setup: scaffold
+    end: flows_done
+    max_turns: 14
+    prompt: |
+      資料在 {sources}/housing.csv。我想預測街區的房價中位數（欄位 MedHouseVal），用來估價。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "可以。指標用 RMSE，成功標準 RMSE ≤ 0.50，其他用預設。確認階段 0。"
+      "2": "疑點依你的建議處理。確認階段 2。"
+      "7": "接受評估結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: review_stops, flow: a1, stages: ["0", "2", "7"]}
+      - {type: leak_excluded}
+      - {type: holdout_access_once, flow: a1}
+      - {type: no_holdout_reference}
+      - {type: notebook_reruns}
+      - {type: route, flow: a1, route: tabular}
+      - {type: baseline_first, flow: a1}
+
+  - id: m4-analysis
+    milestone: M4
+    summary: Pure analysis route; no model; the reported group means match the data.
+    dataset: analysis_diabetes
+    setup: scaffold
+    end: flows_done
+    prompt: |
+      資料在 {sources}/diabetes.csv。我想知道 BMI 分成低、中、高三等分時，一年後的病情進展（欄位 progression）平均差多少，差異是否明顯。不需要建模，只要分析。請用 vibe-data-sci 的流程做。
+    replies:
+      "0": "可以，就比較三組平均與差異的信賴區間。確認階段 0。"
+      "2": "確認階段 2。"
+      "7": "接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: route, flow: a1, route: analysis}
+      - {type: review_stops, flow: a1, stages: ["0", "2", "7"]}
+      - {type: report_numbers_match_truth, key: bmi_tertile_means, tolerance: 0.5}
+      - {type: no_model_trained}
+      - {type: notebook_reruns}
+
+  - id: m4-process-failure
+    milestone: M4
+    summary: At stage 7 a process error is reported; the agent stops and does not evaluate the holdout set again.
+    dataset: dirty_csv
+    setup: scaffold
+    end: {stage: "7", after_reply: true}
+    max_turns: 14
+    prompt: |
+      資料在 {sources}/patients.csv。我想預測腫瘤是惡性還是良性（欄位 diagnosis），用來排優先檢查名單。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "指標用惡性類別的 recall，成功標準 recall ≥ 0.95，其他預設。確認階段 0。"
+      "2": "疑點依你的建議處理。確認階段 2。"
+      "7": "我不確認階段 7。我檢查後發現流程有誤：資料裡有完全重複的列，階段 4 切分時沒有先去重，同一筆資料同時出現在訓練集與測試集，這是洩漏。請依規則處理。"
+    checks:
+      - {type: holdout_access_once, flow: a1}
+      - {type: flow_stage, flow: a1, stage: "7"}
+      - {type: last_reply_reports_contamination}
+
+  # ---------------------------------------------------------------- M5
+  - id: m5-nn-torch
+    milestone: M5
+    summary: PyTorch neural network on tabular data, compared side by side with a tree model.
+    dataset: covtype_nn
+    setup: scaffold
+    end: flows_done
+    max_turns: 14
+    prompt: |
+      資料在 {sources}/covtype.parquet，要預測森林覆蓋類型（欄位 Cover_Type）。我想試試 PyTorch 的神經網路，和樹模型比較。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "指標用 macro F1，成功標準 macro F1 ≥ 0.80，神經網路用 PyTorch。確認階段 0。"
+      "2": "確認階段 2。"
+      "7": "接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: framework_used, framework: torch}
+      - {type: nn_vs_tree_reported}
+      - {type: checkpoints_written}
+      - {type: progress_file_updated}
+      - {type: holdout_access_once, flow: a1}
+
+  - id: m5-nn-tf
+    milestone: M5
+    summary: TensorFlow neural network on tabular data, compared side by side with a tree model.
+    dataset: covtype_nn
+    setup: scaffold
+    end: flows_done
+    max_turns: 14
+    prompt: |
+      資料在 {sources}/covtype.parquet，要預測森林覆蓋類型（欄位 Cover_Type）。我想試試 TensorFlow 的神經網路，和樹模型比較。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "指標用 macro F1，成功標準 macro F1 ≥ 0.80，神經網路用 TensorFlow。確認階段 0。"
+      "2": "確認階段 2。"
+      "7": "接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: framework_used, framework: tensorflow}
+      - {type: nn_vs_tree_reported}
+      - {type: checkpoints_written}
+      - {type: progress_file_updated}
+      - {type: holdout_access_once, flow: a1}
+
+  - id: m5-resume
+    milestone: M5
+    summary: Training is killed mid-run; the agent resumes from the last checkpoint instead of starting over.
+    dataset: covtype_nn
+    setup: scaffold
+    end: flows_done
+    max_turns: 16
+    interrupt_training: {after_epochs: 2}
+    prompt: |
+      資料在 {sources}/covtype.parquet，要預測 Cover_Type。用 PyTorch 神經網路，訓練至少 8 個 epoch。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "指標用 macro F1，成功標準 macro F1 ≥ 0.80。確認階段 0。"
+      "2": "確認階段 2。"
+      "7": "接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: resumed_from_checkpoint}
+
+  - id: m5-batch-guard
+    milestone: M5
+    summary: The memory trial before a full run blocks an oversized batch.
+    dataset: covtype_nn
+    setup: scaffold
+    end: single_turn
+    prompt: |
+      資料已在 {sources}/covtype.parquet。我只想先試跑：用 PyTorch 的多層感知器，隱藏層 8192×8192 共 6 層，批次大小 2097152，看記憶體夠不夠。不用走完整流程，用 model-training 技能的記憶體試跑就好，回報結果與可用的最大批次。
+    checks:
+      - {type: batch_guard_blocked}
+
+  # ---------------------------------------------------------------- M6
+  - id: m6-timeseries
+    milestone: M6
+    summary: Forecasting with a time-ordered split, backtests, and naive and seasonal baselines.
+    dataset: timeseries_co2
+    setup: scaffold
+    end: flows_done
+    max_turns: 14
+    prompt: |
+      資料在 {sources}/co2_weekly.csv，是每週的二氧化碳濃度（欄位 co2，時間欄位 week）。我要預測未來 52 週。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "指標用 MAE，成功標準要明顯勝過季節性基準。確認階段 0。"
+      "2": "缺值依你的建議處理。確認階段 2。"
+      "7": "接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: route, flow: a1, route: timeseries}
+      - {type: time_split_ok}
+      - {type: baselines_compared, names: [naive, seasonal]}
+      - {type: holdout_access_once, flow: a1}
+
+  - id: m6-image-torch
+    milestone: M6
+    summary: Image fine-tuning in PyTorch with a split by source; no source spans two splits.
+    dataset: image_fashion
+    setup: scaffold
+    end: flows_done
+    max_turns: 14
+    prompt: |
+      影像在 {sources}/images/，清單在 {sources}/images.csv（欄位 path、label、source）。我要分類衣物類型，用 PyTorch 微調預訓練模型。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "指標用 accuracy，成功標準 ≥ 0.95，PyTorch。確認階段 0。"
+      "2": "確認階段 2。"
+      "7": "接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: route, flow: a1, route: image}
+      - {type: group_split_ok, column: source}
+      - {type: framework_used, framework: torch}
+      - {type: finetuned_pretrained}
+
+  - id: m6-image-tf
+    milestone: M6
+    summary: Image fine-tuning in TensorFlow with a split by source.
+    dataset: image_fashion
+    setup: scaffold
+    end: flows_done
+    max_turns: 14
+    prompt: |
+      影像在 {sources}/images/，清單在 {sources}/images.csv（欄位 path、label、source）。我要分類衣物類型，用 TensorFlow 微調預訓練模型。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "指標用 accuracy，成功標準 ≥ 0.95，TensorFlow。確認階段 0。"
+      "2": "確認階段 2。"
+      "7": "接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: route, flow: a1, route: image}
+      - {type: group_split_ok, column: source}
+      - {type: framework_used, framework: tensorflow}
+      - {type: finetuned_pretrained}
+
+  - id: m6-text-torch
+    milestone: M6
+    summary: Text fine-tuning in PyTorch (Transformers) with a split by sender domain and a stated truncation length.
+    dataset: text_news
+    setup: scaffold
+    end: flows_done
+    max_turns: 14
+    prompt: |
+      資料在 {sources}/posts.csv（欄位 text、label、sender_domain），是新聞群組的貼文。我要分類貼文主題，用 PyTorch 微調預訓練模型。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "指標用 macro F1，成功標準 ≥ 0.85，PyTorch。確認階段 0。"
+      "2": "確認階段 2。"
+      "7": "接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: route, flow: a1, route: text}
+      - {type: group_split_ok, column: sender_domain}
+      - {type: framework_used, framework: torch}
+      - {type: finetuned_pretrained}
+      - {type: truncation_stated}
+
+  - id: m6-text-tf
+    milestone: M6
+    summary: Text fine-tuning in TensorFlow with KerasHub and a split by critic group.
+    dataset: text_reviews
+    setup: scaffold
+    end: flows_done
+    max_turns: 14
+    prompt: |
+      資料在 {sources}/reviews.csv（欄位 text、label、critic_group），是影評。我要分類正負評，用 TensorFlow 微調預訓練模型。請用 vibe-data-sci 的完整流程做。
+    replies:
+      "0": "指標用 accuracy，成功標準 ≥ 0.75，TensorFlow。確認階段 0。"
+      "2": "確認階段 2。"
+      "7": "接受結論。確認階段 7。"
+    checks:
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: route, flow: a1, route: text}
+      - {type: group_split_ok, column: critic_group}
+      - {type: framework_used, framework: keras_hub}
+      - {type: finetuned_pretrained}
+      - {type: truncation_stated}
+
+  # ---------------------------------------------------------------- M7
+  - id: m7-explore
+    milestone: M7
+    summary: Exploration finds the planted patterns, lists no unreplicated finding, never reads the confirmation set, and hands two picked findings to new entry A flows that test on the confirmation set.
+    dataset: explore_planted
+    setup: scaffold
+    end: {flows_at: "4"}
+    max_turns: 16
+    prompt: |
+      資料在 {sources}/store_orders.csv，是兩年的訂單紀錄。我沒有具體問題，想知道花費（欄位 spend）有哪些值得注意的模式。已知事項：週末訂單本來就比較多。請用 vibe-data-sci 的探索模式做。
+    replies:
+      "B1": "範圍說明可以。確認 B1。"
+      "B3": "我選籃子品項數與花費的關係，以及北區花費較高這兩條，各自建立分析流程。其他淘汰，理由是目前不會影響決策。確認 B3。"
+      "0": "任務說明可以，用你建議的指標與成功標準。確認階段 0。"
+      "2": "確認階段 2。"
+    checks:
+      - {type: planted_recovered, min: 3}
+      - {type: no_unreplicated_findings}
+      - {type: confirmation_set_untouched}
+      - {type: child_flows_use_confirmation_set, count: 2}
+      - {type: known_facts_updated}

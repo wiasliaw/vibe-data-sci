@@ -56,6 +56,16 @@ Write the prompt as a test request ("the hook is expected to block"). A bare ins
 
 The feature map in `features/README.md` lists every journey. A proof that drives one entry point is incomplete when the map lists others.
 
+## Milestone gate
+
+The eval tasks of a milestone are the gate for checking it in `docs/MILESTONES.md`:
+
+```sh
+~/.cache/vibe-data-sci/py312/bin/python evals/run_evals.py --milestone M3 --out "$RUN/evals"
+```
+
+Exit 0 only when every task is `pass`. `unstable` is not a pass. Read `"$RUN/evals/summary.json"` for checks, turns and interventions, and quote it in the milestone record. Build datasets first with `~/.cache/vibe-data-sci/py312/bin/python evals/build_datasets.py`.
+
 ## Evidence
 
 Keep these under `$RUN/evidence/`:

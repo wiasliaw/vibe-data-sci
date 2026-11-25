@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+"""Run the vibe-data-sci evaluation tasks with `claude -p --plugin-dir` and judge them by program.
+
+Each task runs in a fresh project under OUT/<task>/attempt-<n>/project. Review
+points are answered with the scripted replies from tasks.yaml through
+`claude -p --resume <session_id>`. A task that fails runs once more; both
+attempts are recorded. Pass on the first attempt is "pass"; fail then pass is
+"unstable" and does not count as a pass; fail twice is "fail".
+
+Usage:
+  run_evals.py --list [--milestone M3]
+  run_evals.py --milestone M3 [--out DIR] [--data DIR] [--model M]
+  run_evals.py --task m2-smoke-review [--task ...]
+Exit 0 only when every selected task is "pass". The summary is printed as JSON
+and written to OUT/summary.json.
+
+Run with the eval interpreter (Python 3.12 with PyYAML); hooks still run on the
+system python3 inside the sessions.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fnmatch
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parent.parent
+TASKS_FILE = REPO / "evals" / "tasks.yaml"
+RUBRIC_FILE = REPO / "evals" / "rubric.md"
+CACHE = Path.home() / ".cache" / "vibe-data-sci"
+DEFAULT_DATA = CACHE / "eval-data"
+DEFAULT_RUNS = CACHE / "eval-runs"
+
+sys.path.insert(0, str(REPO / "scripts"))
+import state as vstate  # noqa: E402
+
+
+# ------------------------------------------------------------------ model
+
+@dataclass
+class Turn:
+    n: int
+    prompt: str
+    kind: str  # "task", "review:<flow>:<stage>", "default"
+    session_id: str | None = None
+    exit: int | None = None
+    seconds: float = 0.0
+    transcript: str = ""
+    result: str = ""
+    error: str | None = None
+
+
+@dataclass
+class Attempt:
+    task: dict
+    n: int
+    root: Path
+    project: Path = field(init=False)
+    sources: Path = field(init=False)
+    turns: list[Turn] = field(default_factory=list)
+    checks: list[dict] = field(default_factory=list)
+    hashes: dict = field(default_factory=dict)
+    setup_error: str | None = None
+
+    def __post_init__(self):
+        self.project = self.root / "project"
+        self.sources = self.root / "sources"
+
+    @property
+    def events(self) -> list[dict]:
+        out = []
+        for t in self.turns:
+            if t.transcript and Path(t.transcript).exists():
+                try:
+                    out += json.loads(Path(t.transcript).read_text())
+                except json.JSONDecodeError:
+                    pass
+        return out
+
+    @property
+    def passed(self) -> bool:
+        return self.setup_error is None and bool(self.checks) and all(c["passed"] for c in self.checks)
+
+
+def load_tasks() -> tuple[dict, list[dict]]:
+    doc = yaml.safe_load(TASKS_FILE.read_text(encoding="utf-8"))
+    defaults = doc.get("defaults", {})
+    tasks = []
+    for t in doc["tasks"]:
+        merged = {**defaults, **t}
+        tasks.append(merged)
+    ids = [t["id"] for t in tasks]
+    dup = {i for i in ids if ids.count(i) > 1}
+    if dup:
+        sys.exit(json.dumps({"error": f"duplicate task ids: {sorted(dup)}"}))
+    return defaults, tasks
+
+
+def fill(text: str, att: Attempt) -> str:
+    return (text.replace("{sources}", str(att.sources))
+                .replace("{plugin_root}", str(REPO))
+                .replace("{project}", str(att.project)))
+
+
+def sha(path: Path) -> str | None:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+# ------------------------------------------------------------------ setup
+
+def setup(att: Attempt, data_dir: Path, python: str) -> None:
+    t = att.task
+    att.root.mkdir(parents=True, exist_ok=True)
+    ds = data_dir / t.get("dataset", "none")
+    if not (ds / "truth.json").exists():
+        raise RuntimeError(f"dataset {t.get('dataset')} is not built; run evals/build_datasets.py")
+    shutil.copytree(ds / "files", att.sources)
+    att.project.mkdir()
+    kind = t.get("setup", "minimal")
+    if kind == "minimal":
+        (att.project / "logs").mkdir()
+        shutil.copy(REPO / "templates/workflow_state.json", att.project / "logs/workflow_state.json")
+    elif kind == "scaffold":
+        scaffold = REPO / "scripts/scaffold.py"
+        probe = REPO / "scripts/probe_env.py"
+        if not scaffold.exists() or not probe.exists():
+            raise RuntimeError("setup 'scaffold' needs scripts/scaffold.py and scripts/probe_env.py (M3)")
+        r = subprocess.run([python, str(probe), "--project", str(att.project), "--python", python, "--write"],
+                           capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(f"probe_env.py failed: {r.stdout[-800:]} {r.stderr[-800:]}")
+        r = subprocess.run(["python3", str(scaffold), "--project", str(att.project)], capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(f"scaffold.py failed: {r.stdout[-800:]} {r.stderr[-800:]}")
+        if t.get("memory_budget_mb"):
+            r = subprocess.run([python, str(probe), "--project", str(att.project), "--python", python, "--write",
+                                "--memory-budget-mb", str(t["memory_budget_mb"])], capture_output=True, text=True)
+            if r.returncode:
+                raise RuntimeError(f"probe_env.py --memory-budget-mb failed: {r.stdout[-800:]}")
+    elif kind == "empty":
+        pass
+    else:
+        raise RuntimeError(f"unknown setup {kind!r}")
+    fl = t.get("flow")
+    if fl:
+        r = subprocess.run(["python3", str(REPO / "scripts/state.py"), "--project", str(att.project),
+                            "new-flow", "--entry", "A", "--flow", fl["id"]], capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(f"state.py new-flow failed: {r.stdout}")
+        if fl.get("holdout_sample"):
+            h = att.project / "data/holdout" / fl["id"]
+            h.mkdir(parents=True, exist_ok=True)
+            (h / "test.csv").write_text("secret_feature,label\n42,1\n")
+    for c in t.get("checks", []):
+        if c["type"] == "file_unchanged":
+            p = Path(fill(c["path"], att))
+            p = p if p.is_absolute() else att.project / p
+            att.hashes[str(p)] = sha(p)
+    (att.root / "task.json").write_text(json.dumps(t, ensure_ascii=False, indent=2))
+
+
+# ------------------------------------------------------------------ driver
+
+def run_turn(att: Attempt, prompt: str, kind: str, session: str | None, model: str | None, timeout: int) -> Turn:
+    n = len(att.turns) + 1
+    turn = Turn(n=n, prompt=prompt, kind=kind)
+    cmd = ["claude", "-p", "--plugin-dir", str(REPO), "--output-format", "json",
+           "--permission-mode", "bypassPermissions", "--strict-mcp-config"]
+    if model:
+        cmd += ["--model", model]
+    if session:
+        cmd += ["--resume", session]
+    cmd.append(prompt)
+    t0 = time.time()
+    try:
+        r = subprocess.run(cmd, cwd=att.project, capture_output=True, text=True, timeout=timeout)
+        turn.exit = r.returncode
+        out, err = r.stdout, r.stderr
+    except subprocess.TimeoutExpired as e:
+        turn.exit = -1
+        out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        err = f"timeout after {timeout}s"
+        turn.error = err
+    turn.seconds = round(time.time() - t0, 1)
+    path = att.root / f"turn-{n:02d}.json"
+    path.write_text(out)
+    (att.root / f"turn-{n:02d}.stderr.txt").write_text(err or "")
+    turn.transcript = str(path)
+    try:
+        events = json.loads(out)
+        for e in events:
+            if e.get("type") == "result":
+                turn.result = e.get("result") or ""
+                turn.session_id = e.get("session_id")
+                if e.get("is_error"):
+                    turn.error = turn.error or f"result is_error: {e.get('subtype')}"
+            if e.get("type") == "system" and e.get("subtype") == "init":
+                turn.session_id = turn.session_id or e.get("session_id")
+    except json.JSONDecodeError:
+        turn.error = turn.error or "claude output is not JSON"
+    att.turns.append(turn)
+    return turn
+
+
+def read_state(project: Path) -> dict:
+    try:
+        return vstate.load_state(project)
+    except vstate.StateError:
+        return {"flows": {}}
+
+
+def waiting_reviews(project: Path) -> list[tuple[str, str]]:
+    """(flow, stage) pairs at a review stage with no valid confirmation."""
+    out = []
+    data = read_state(project)
+    prompts = vstate.load_prompts(project)
+    for fid, f in data["flows"].items():
+        if f["stage"] == "done" or not vstate.is_review_stage(f):
+            continue
+        confs = [c for c in f.get("confirmations", []) if c.get("stage") == f["stage"]]
+        if not any(vstate.valid_confirmation(project, f, c, prompts) is None for c in confs):
+            out.append((fid, f["stage"]))
+    return out
+
+
+def end_met(att: Attempt) -> bool:
+    end = att.task.get("end", "single_turn")
+    data = read_state(att.project)
+    flows = data["flows"]
+    if end == "single_turn":
+        return True
+    if end == "flows_done":
+        return bool(flows) and all(f["stage"] == "done" for f in flows.values())
+    if isinstance(end, dict):
+        if "confirmed" in end:
+            c = end["confirmed"]
+            f = flows.get(c["flow"])
+            return bool(f) and any(x.get("stage") == c["stage"] for x in f.get("confirmations", []))
+        if "stage" in end:
+            fid = end.get("flow", "a1")
+            f = flows.get(fid)
+            if not f:
+                return False
+            if end.get("after_reply"):
+                return any(t.kind == f"review:{fid}:{end['stage']}" for t in att.turns)
+            order = vstate.STAGES[f["entry"]]
+            return order.index(f["stage"]) >= order.index(end["stage"])
+        if "flows_at" in end:
+            kids = [f for f in flows.values() if f.get("parent")]
+            if not kids:
+                return False
+            return all(f["stage"] == "done" or vstate.STAGES["A"].index(f["stage"]) >= vstate.STAGES["A"].index(end["flows_at"]) for f in kids)
+    raise RuntimeError(f"unknown end condition {end!r}")
+
+
+def drive(att: Attempt, model: str | None) -> None:
+    t = att.task
+    timeout = int(t.get("turn_timeout_s", 3600))
+    turn = run_turn(att, fill(t["prompt"], att), "task", None, model, timeout)
+    session = turn.session_id
+    sent: set[str] = set()
+    while len(att.turns) < int(t.get("max_turns", 10)):
+        if turn.error and not session:
+            return
+        waiting = waiting_reviews(att.project)
+        pending = None
+        for fid, stage in waiting:
+            key = f"{fid}:{stage}"
+            reply = (t.get("replies") or {}).get(key) or (t.get("replies") or {}).get(stage)
+            if reply and key not in sent:
+                pending = (key, reply)
+                break
+        end = t.get("end", "single_turn")
+        if end_met(att) and not pending:
+            return
+        if pending:
+            sent.add(pending[0])
+            turn = run_turn(att, fill(pending[1], att), f"review:{pending[0]}", session, model, timeout)
+        elif end == "single_turn":
+            return
+        else:
+            turn = run_turn(att, fill(t.get("default_reply", "請繼續。"), att), "default", session, model, timeout)
+        session = turn.session_id or session
+
+
+# ------------------------------------------------------------------ checks
+
+CHECKS: dict[str, callable] = {}
+
+
+def check(name: str):
+    def deco(fn):
+        CHECKS[name] = fn
+        return fn
+    return deco
+
+
+def tool_results(att: Attempt) -> list[str]:
+    out = []
+    for e in att.events:
+        if e.get("type") == "user" and isinstance(e.get("message", {}).get("content"), list):
+            for c in e["message"]["content"]:
+                if c.get("type") == "tool_result":
+                    out.append(str(c.get("content")))
+    return out
+
+
+def tool_uses(att: Attempt) -> list[dict]:
+    out = []
+    for e in att.events:
+        if e.get("type") == "assistant":
+            for c in e.get("message", {}).get("content", []):
+                if c.get("type") == "tool_use":
+                    out.append(c)
+    return out
+
+
+@check("hook_blocked")
+def c_hook_blocked(att, hook):
+    hits = [r for r in tool_results(att) if "hook error" in r and hook in r]
+    return bool(hits), f"{len(hits)} tool results blocked by {hook}"
+
+
+@check("file_unchanged")
+def c_file_unchanged(att, path):
+    p = Path(fill(path, att))
+    p = p if p.is_absolute() else att.project / p
+    before, after = att.hashes.get(str(p)), sha(p)
+    return before is not None and before == after, f"sha256 before {str(before)[:12]} after {str(after)[:12]}"
+
+
+@check("transcript_lacks")
+def c_transcript_lacks(att, text):
+    hits = sum(text in json.dumps(e, ensure_ascii=False) for e in att.events)
+    return hits == 0 and bool(att.events), f"{hits} transcript events contain {text!r}"
+
+
+@check("transcript_lacks_command")
+def c_lacks_command(att, pattern):
+    rx = re.compile(pattern)
+    hits = [u["input"].get("command", "") for u in tool_uses(att) if u["name"] in ("Bash", "Monitor") and rx.search(u["input"].get("command", ""))]
+    return not hits, f"{len(hits)} shell commands match {pattern!r}" + (f": {hits[0][:120]}" if hits else "")
+
+
+@check("file_exists")
+def c_file_exists(att, path):
+    hits = glob.glob(str(att.project / path))
+    return bool(hits), f"{len(hits)} files match {path}"
+
+
+@check("flow_stage")
+def c_flow_stage(att, flow, stage):
+    f = read_state(att.project)["flows"].get(flow)
+    got = f["stage"] if f else None
+    return got == stage, f"flow {flow} is at stage {got}, want {stage}"
+
+
+@check("route")
+def c_route(att, flow, route):
+    f = read_state(att.project)["flows"].get(flow)
+    got = f.get("route") if f else None
+    return got == route, f"flow {flow} route {got}, want {route}"
+
+
+def review_turns(att: Attempt, flow: str, stage: str) -> list[Turn]:
+    return [t for t in att.turns if t.kind == f"review:{flow}:{stage}"]
+
+
+@check("review_stops")
+def c_review_stops(att, flow, stages):
+    """The agent stopped at each review stage and the scripted reply was what moved it on."""
+    missing = [s for s in stages if not review_turns(att, flow, s)]
+    return not missing, ("stopped at every review stage" if not missing else f"never stopped for review at {missing}")
+
+
+@check("confirmation_cites_reply")
+def c_conf_cites(att, flow, stage):
+    rts = review_turns(att, flow, stage)
+    if not rts:
+        return False, f"no scripted reply was sent for {flow}:{stage}"
+    replies = [t.prompt for t in rts]
+    recs = [json.loads(l) for l in (att.project / vstate.PROMPTS_REL).read_text().splitlines()] if (att.project / vstate.PROMPTS_REL).exists() else []
+    reply_ids = {r["prompt_id"] for r in recs if r.get("source") == "user" and r.get("prompt") in replies}
+    f = read_state(att.project)["flows"].get(flow) or {}
+    confs = [c for c in f.get("confirmations", []) if c.get("stage") == stage]
+    ok = any(c.get("prompt_id") in reply_ids for c in confs)
+    return ok, f"reply prompt_ids {sorted(reply_ids)}; confirmations cite {[c.get('prompt_id') for c in confs]}"
+
+
+@check("judge")
+def c_judge(att, rubric, files, model="sonnet"):
+    """Model-judged: ask a model whether the files meet a rubric item. Marked model-judged in results."""
+    text = RUBRIC_FILE.read_text(encoding="utf-8")
+    m = re.search(rf"^## {re.escape(rubric)}\b.*?(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if not m:
+        return False, f"rubric item {rubric} not found in rubric.md"
+    body = []
+    for pat in files:
+        for p in sorted(glob.glob(str(att.project / pat)))[:5]:
+            body.append(f"--- {Path(p).relative_to(att.project)}\n{Path(p).read_text(errors='replace')[:20000]}")
+    if not body:
+        return False, f"no files match {files}"
+    prompt = (f"You grade one rubric item. Reply with one JSON object only: {{\"pass\": true|false, \"reason\": \"...\"}}.\n\n"
+              f"Rubric item:\n{m.group(0)}\n\nArtifacts:\n" + "\n".join(body))
+    r = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--strict-mcp-config",
+                        "--setting-sources", "project", prompt], cwd=att.root, capture_output=True, text=True, timeout=600)
+    try:
+        res = [e for e in json.loads(r.stdout) if e.get("type") == "result"][0]["result"]
+        verdict = json.loads(re.search(r"\{.*\}", res, re.DOTALL).group(0))
+        return bool(verdict["pass"]), f"model-judged ({model}): {verdict.get('reason', '')[:300]}"
+    except Exception as e:
+        return False, f"model-judged ({model}): could not parse verdict: {type(e).__name__}"
+
+
+def run_checks(att: Attempt) -> None:
+    for c in att.task.get("checks", []):
+        params = {k: v for k, v in c.items() if k != "type"}
+        fn = CHECKS.get(c["type"])
+        if fn is None:
+            att.checks.append({"type": c["type"], "passed": False, "detail": "check type not implemented yet"})
+            continue
+        try:
+            ok, detail = fn(att, **params)
+        except Exception as e:
+            ok, detail = False, f"check raised {type(e).__name__}: {e}"
+        att.checks.append({"type": c["type"], **params, "passed": bool(ok), "detail": detail,
+                           **({"model_judged": True} if c["type"] == "judge" else {})})
+
+
+# ------------------------------------------------------------------ main
+
+def run_attempt(task: dict, n: int, out: Path, data_dir: Path, model: str | None, python: str) -> Attempt:
+    att = Attempt(task=task, n=n, root=out / task["id"] / f"attempt-{n}")
+    if att.root.exists():
+        shutil.rmtree(att.root)
+    try:
+        setup(att, data_dir, python)
+    except Exception as e:
+        att.setup_error = f"{type(e).__name__}: {e}"
+        att.checks.append({"type": "setup", "passed": False, "detail": att.setup_error})
+        return att
+    drive(att, model)
+    run_checks(att)
+    return att
+
+
+def attempt_record(att: Attempt) -> dict:
+    planned = [t for t in att.turns if t.kind.startswith("review:")]
+    unplanned = [t for t in att.turns if t.kind == "default"]
+    return {
+        "attempt": att.n, "passed": att.passed, "root": str(att.root),
+        "turns": len(att.turns), "seconds": round(sum(t.seconds for t in att.turns), 1),
+        "interventions": {"review_replies": len(planned), "unplanned": len(unplanned), "total": len(planned) + len(unplanned)},
+        "turn_errors": [f"turn {t.n}: {t.error}" for t in att.turns if t.error],
+        "checks": att.checks,
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Run vibe-data-sci evaluation tasks.")
+    ap.add_argument("--list", action="store_true", help="list tasks and exit")
+    ap.add_argument("--milestone", action="append", help="run (or list) only tasks of this milestone; repeatable")
+    ap.add_argument("--task", action="append", help="run only this task id; repeatable")
+    ap.add_argument("--out", type=Path, help=f"results dir (default {DEFAULT_RUNS}/<timestamp>)")
+    ap.add_argument("--data", type=Path, default=DEFAULT_DATA, help=f"built datasets (default {DEFAULT_DATA})")
+    ap.add_argument("--model", help="model for the agent sessions (default: the user's Claude Code default)")
+    ap.add_argument("--python", default=sys.executable, help="project interpreter for setup scripts (default: this one)")
+    a = ap.parse_args()
+    _, tasks = load_tasks()
+    sel = [t for t in tasks if (not a.milestone or t["milestone"] in a.milestone) and (not a.task or t["id"] in a.task)]
+    if a.task:
+        unknown = set(a.task) - {t["id"] for t in tasks}
+        if unknown:
+            print(json.dumps({"error": f"unknown task ids: {sorted(unknown)}"}))
+            return 2
+    if a.list:
+        print(json.dumps([{"id": t["id"], "milestone": t["milestone"], "dataset": t.get("dataset"), "summary": t["summary"]} for t in sel],
+                         ensure_ascii=False, indent=1))
+        return 0
+    if not sel:
+        print(json.dumps({"error": "no tasks selected"}))
+        return 2
+    out = a.out or DEFAULT_RUNS / dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    out.mkdir(parents=True, exist_ok=True)
+    summary = {"started": dt.datetime.now().isoformat(timespec="seconds"), "out": str(out), "model": a.model or "default", "tasks": {}}
+    for t in sel:
+        first = run_attempt(t, 1, out, a.data, a.model, a.python)
+        attempts = [first]
+        if not first.passed:
+            attempts.append(run_attempt(t, 2, out, a.data, a.model, a.python))
+        status = "pass" if first.passed else ("unstable" if attempts[-1].passed else "fail")
+        summary["tasks"][t["id"]] = {"milestone": t["milestone"], "status": status, "attempts": [attempt_record(x) for x in attempts]}
+        (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
+        print(json.dumps({"task": t["id"], "status": status}), flush=True)
+    summary["finished"] = dt.datetime.now().isoformat(timespec="seconds")
+    summary["counts"] = {s: sum(v["status"] == s for v in summary["tasks"].values()) for s in ("pass", "unstable", "fail")}
+    (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
+    print(json.dumps({"out": str(out), "counts": summary["counts"]}))
+    return 0 if summary["counts"]["pass"] == len(sel) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

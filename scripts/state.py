@@ -36,7 +36,10 @@ REVIEW_STAGES = {
 }
 ROUTES = ("analysis", "tabular", "timeseries", "image", "text")
 # Stages a route skips on its way to "done". Filled per route as later milestones define them.
-ROUTE_SKIPS: dict[str, set[str]] = {}
+ROUTE_SKIPS: dict[str, set[str]] = {
+    # SPEC 5: pure analysis goes cleaning -> computation -> stage 7. No holdout set, no modeling loop.
+    "analysis": {"4", "6"},
+}
 
 # Prompts that Claude Code submits on its own, not typed by the user.
 # UserPromptSubmit also fires for these (hooks reference, "UserPromptSubmit").
@@ -131,6 +134,27 @@ def load_prompts(project: Path) -> dict[str, dict]:
         if pid:
             out[pid] = rec
     return out
+
+
+BRIEF_REL = "task_brief.md"
+
+
+def read_block(path: Path, tag: str) -> dict | None:
+    """The JSON between <!-- <tag>:begin --> and <!-- <tag>:end --> in a Markdown file, or None."""
+    import re
+    if not path.exists():
+        return None
+    m = re.search(rf"<!-- {tag}:begin -->\s*```json\s*(.*?)```\s*<!-- {tag}:end -->", path.read_text(encoding="utf-8"), re.DOTALL)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return None
+
+
+def read_brief(project: Path) -> dict | None:
+    return read_block(project / BRIEF_REL, "vds-brief")
 
 
 def get_flow(data: dict, flow_id: str) -> dict:

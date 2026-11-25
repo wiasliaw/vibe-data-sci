@@ -63,6 +63,8 @@ expect("Glob holdout pattern blocked", hook("guard_holdout.py","Glob",{"pattern"
 expect("Glob src allowed", hook("guard_holdout.py","Glob",{"pattern":"src/**/*.py"})[0], 0)
 expect("Bash cat holdout blocked", hook("guard_holdout.py","Bash",{"command":"cat data/holdout/a1/test.csv"})[0], 2)
 expect("Monitor tail holdout blocked", hook("guard_holdout.py","Monitor",{"command":"tail -f data/holdout/a1/test.csv"})[0], 2)
+expect("Bash cat of the access log allowed", hook("guard_holdout.py","Bash",{"command":"cat logs/holdout_access.jsonl"})[0], 0)
+expect("Bash access log plus holdout file blocked", hook("guard_holdout.py","Bash",{"command":"cat logs/holdout_access.jsonl data/holdout/a1/test.csv"})[0], 2)
 expect("Bash ls data allowed", hook("guard_holdout.py","Bash",{"command":"ls data"})[0], 0)
 expect("MCP tool naming holdout blocked", hook("guard_holdout.py","mcp__fs__read",{"p":"data/holdout/a1/test.csv"})[0], 2)
 expect("Agent prompt naming holdout allowed", hook("guard_holdout.py","Agent",{"prompt":"never read data/holdout"})[0], 0)

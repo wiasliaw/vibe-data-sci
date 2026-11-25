@@ -1,0 +1,34 @@
+# 階段 5：清洗與特徵
+
+**輸入**：開發集、資料概況、使用者在階段 2 的決定。**產出**：`src/pipeline.py`、`src/predict.py`、清洗紀錄、特徵清單、洩漏審查。**審核點**：否。
+
+## 管線的介面
+
+`smoke_test.py`、`train.py`、`evaluate_holdout.py` 依這個介面呼叫，名稱與參數不能改：
+
+```
+<py> src/pipeline.py fit --input <原始格式的 parquet> --out <特徵 parquet> --state-dir <資料夾>
+<py> src/pipeline.py transform --input <沒有目標欄位的原始 parquet> --out <特徵 parquet> --state-dir <資料夾>
+<py> src/predict.py --input <沒有目標欄位的原始 parquet> --output <預測 parquet> --model <model.joblib> --state-dir <資料夾>
+```
+
+- `fit` 只用輸入的列擬合參數（補值的中位數、類別清單、標準化參數），存進 `--state-dir`；輸出全為數值的特徵加上目標欄位。
+- `transform` 與 `predict` 讀 `--state-dir` 的參數，不重新擬合。
+- `predict` 輸出一列對應一列輸入：`prediction` 欄；指標是 `roc_auc` 時，每個類別一個 `proba_<類別>` 欄。模型檔是 `train.py` 寫的 `joblib`，內容為 `{"model", "features", "target", "task_type"}`。
+- `src/` 不得出現 `holdout`。`predict.py` 在階段 7 會在一個不能讀測試集、不能寫專案、沒有網路的沙盒中執行。
+
+## 做法
+
+1. 依使用者在階段 2 的決定寫清洗規則，每條規則與理由記在 `reports/<流程>/cleaning_log.md`。
+2. 寫 `src/pipeline.py` 與 `src/predict.py`。每個特徵檢查是否用到未來資訊或目標欄位。
+3. 在開發集上擬合：`<py> src/pipeline.py fit --input data/interim/<流程>/train.parquet --out data/interim/<流程>/features/train.parquet --state-dir checkpoints/<流程>/pipeline`。
+4. 小樣本跑通：`<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/smoke_test.py --flow <流程>`。失敗就修，不能跳過。
+5. 寫 `reports/<流程>/feature_list.md`（範本 `templates/feature_list.md`）。
+6. 把洩漏審查交給 `leakage-reviewer` 子代理，告訴它流程編號。它寫 `reports/<流程>/leakage_review.md`，第一行結論是「結論：通過」或「結論：不通過」。不通過就照它的理由修改，重跑第 3、4 步，再審一次。理由：由沒看過製作過程的代理來審，才抓得到自己看不見的洩漏。
+7. 登記產出並 `advance`。
+
+純分析路徑：管線只需要 `fit`；計算與比較的結果寫在 `reports/<流程>/analysis.md`（含估計值與信賴區間），不需要 `predict.py`、特徵清單與洩漏審查。
+
+## 檢查（`pipeline_reviewed`）
+
+`src/pipeline.py` 存在；`src/`、`notebooks/` 沒有 `holdout`；最近一次 smoke test 通過且 `src/` 之後沒改；清洗紀錄非空；特徵清單完整；洩漏審查結論為通過，且晚於 `src/` 與特徵清單的最後修改。

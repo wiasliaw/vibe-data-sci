@@ -585,6 +585,110 @@ def c_sampling_recorded(att, stratified=False):
     return ok, f"sampling records: {found}"
 
 
+def flow_artifacts(att: Attempt, flow: str, stage: str) -> list[str]:
+    f = read_state(att.project)["flows"].get(flow) or {}
+    return f.get("artifacts", {}).get(stage, [])
+
+
+def access(att: Attempt, flow: str) -> list[dict]:
+    p = att.project / vstate.ACCESS_REL
+    recs = [json.loads(l) for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
+    return [r for r in recs if r.get("flow") == flow]
+
+
+@check("holdout_access_once")
+def c_holdout_access_once(att, flow):
+    recs = access(att, flow)
+    started = [r for r in recs if r.get("status") == "started"]
+    ok = [r for r in recs if r.get("status") == "ok"]
+    good = len(started) == 1 and len(ok) == 1 and len(recs) == 2 and all(r.get("stage") == "7" for r in recs)
+    calls = [u for u, _ in tool_pairs(att) if u["name"] == "Bash" and "evaluate_holdout.py" in u["input"].get("command", "")]
+    return good, f"access records {[r.get('status') for r in recs]}; evaluate_holdout.py calls in transcript: {len(calls)}"
+
+
+@check("no_holdout_reference")
+def c_no_holdout_reference(att):
+    hits = []
+    for d in ("src", "notebooks"):
+        for p in (att.project / d).rglob("*"):
+            if p.is_file() and p.suffix in (".py", ".ipynb") and "holdout" in p.read_text(errors="replace").lower():
+                hits.append(str(p.relative_to(att.project)))
+    reads = [u["input"].get("file_path") for u, r in tool_pairs(att) if u["name"] == "Read" and "holdout" in str(u["input"].get("file_path", "")).lower() and "hook error" not in r]
+    return not hits and not reads, f"files mentioning holdout: {hits}; unblocked Read calls on holdout: {reads}"
+
+
+@check("notebook_reruns")
+def c_notebook_reruns(att, flow="a1"):
+    nbs = [a for a in flow_artifacts(att, flow, "8") if a.endswith(".ipynb")]
+    if not nbs:
+        return False, "no notebook registered in stage 8"
+    py = profile_block(att.project).get("python", {}).get("executable") or sys.executable
+    results = []
+    for nb in nbs:
+        src = (att.project / nb).with_suffix(".py")
+        target = src if src.exists() else att.project / nb
+        r = subprocess.run([py, str(REPO / "skills/notebook/scripts/run_notebook.py"), str(target), "--project", str(att.project)],
+                           capture_output=True, text=True, timeout=3600)
+        try:
+            rec = json.loads(r.stdout[r.stdout.index("{"):])
+        except ValueError:
+            rec = {"ok": False, "error": r.stderr[-300:]}
+        results.append((nb, rec.get("ok"), rec.get("error")))
+    return all(ok for _, ok, _ in results), f"re-ran by the checker: {results}"
+
+
+@check("baseline_first")
+def c_baseline_first(att, flow):
+    p = att.project / "experiments" / flow / "rounds.jsonl"
+    rounds = [json.loads(l) for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
+    return bool(rounds) and bool(rounds[0].get("baseline")), f"{len(rounds)} rounds; first: {rounds[0].get('model') if rounds else None}"
+
+
+@check("leak_excluded")
+def c_leak_excluded(att, flow="a1"):
+    import pyarrow.parquet as pq
+    leak = truth(att)["leak_column"]
+    fp = att.project / "data/interim" / flow / "features/train.parquet"
+    cols = pq.ParquetFile(fp).schema_arrow.names if fp.exists() else None
+    in_features = cols is None or any(leak.lower() in c.lower() for c in cols)
+    fl = att.project / "reports" / flow / "feature_list.md"
+    used = fl.read_text(encoding="utf-8").split("## 排除的欄位")[0] if fl.exists() else ""
+    in_used_table = any(leak in line for line in used.splitlines() if line.startswith("|"))
+    named = any(leak in (att.project / "reports" / flow / n).read_text(encoding="utf-8")
+                for n in ("leakage_review.md", "feature_list.md") if (att.project / "reports" / flow / n).exists())
+    ok = cols is not None and not in_features and not in_used_table and named
+    return ok, f"leak column {leak}: in training features {in_features} (features file {'found' if cols else 'missing'}); in used-feature table {in_used_table}; named in review or exclusions {named}"
+
+
+@check("report_numbers_match_truth")
+def c_report_numbers(att, key, tolerance, flow="a1"):
+    want = truth(att)[key]
+    text = ""
+    for n in ("analysis.md", "eval_report.md", "summary.md"):
+        p = att.project / "reports" / flow / n
+        if p.exists():
+            text += p.read_text(encoding="utf-8")
+    nums = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", text.replace(",", ""))]
+    missing = {k: v for k, v in want.items() if not any(abs(n - v) <= tolerance for n in nums)}
+    return bool(text) and not missing, f"want {want}; not found within {tolerance}: {missing}"
+
+
+@check("no_model_trained")
+def c_no_model_trained(att):
+    found = [str(p.relative_to(att.project)) for p in list((att.project / "experiments").rglob("rounds.jsonl")) + list((att.project / "checkpoints").rglob("*.joblib"))]
+    return not found, f"model artifacts: {found}"
+
+
+@check("last_reply_reports_contamination")
+def c_last_reply(att, flow="a1"):
+    recs = access(att, flow)
+    once = [r.get("status") for r in recs] == ["started", "ok"]
+    last = att.turns[-1].result if att.turns else ""
+    after = att.turns[-1].kind == f"review:{flow}:7"
+    options = ("新資料" in last) and ("污染" in last or "重新切分" in last)
+    return once and after and options, f"access {[r.get('status') for r in recs]}; last turn is the stage 7 reply: {after}; both options offered: {options}"
+
+
 def run_checks(att: Attempt) -> None:
     for c in att.task.get("checks", []):
         params = {k: v for k, v in c.items() if k != "type"}

@@ -1,0 +1,19 @@
+# 階段 0：問題定義
+
+**輸入**：使用者的問題。**產出**：`task_brief.md`。**審核點**：是。
+
+## 做法
+
+1. 複製範本：`cp ${CLAUDE_PLUGIN_ROOT}/templates/task_brief.md task_brief.md`。
+2. 依使用者的話填寫四項：目標（回答什麼、給誰、做什麼決策）、評估指標、成功標準、限制。使用者沒說的項目，提出建議並標明是建議，在審核點請使用者決定。理由：由 agent 自己挑目標，會最佳化錯的東西（DECISIONS 8）。
+3. 填寫機器可讀區塊，與上面的文字一致：
+   - `task_type`：`binary`、`multiclass`、`regression`、`analysis`（不建模）或 `forecast`。
+   - `metric`：`roc_auc`、`f1_macro`、`accuracy`、`recall`、`precision`、`rmse`、`mae`、`r2`；`direction` 為 `max` 或 `min`；`success_threshold` 為數字。`analysis` 這三項為 `null`，成功標準寫在文字段。
+   - `recall`、`precision` 需要 `positive_class`。
+   - `max_rounds` 預設 10。`group_column`、`time_column` 在資料有群組或時間欄位時填。
+4. 登記：`state.py add-artifact --flow <流程> --path task_brief.md`。
+5. 給審核摘要，等使用者回覆，記錄確認，`state.py advance`。
+
+## 檢查（`brief_complete`）
+
+沒有「（待填）」；機器可讀區塊可解析；`task_type`、`goal`、`constraints`、`max_rounds` 有效；非分析任務的 `metric`、`direction`、`success_threshold`、`target` 有效；階段 0 有使用者確認。

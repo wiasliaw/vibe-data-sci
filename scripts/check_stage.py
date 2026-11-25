@@ -170,6 +170,266 @@ def profile_report_complete(ctx: Ctx) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------- shared helpers
+
+import json as _json
+
+TASK_TYPES = {"binary", "multiclass", "regression", "analysis", "forecast"}
+METRICS = {"roc_auc", "f1_macro", "accuracy", "recall", "precision", "rmse", "mae", "r2"}
+ROUTE_FOR_TASK = {"analysis": {"analysis"}, "forecast": {"timeseries"},
+                  "binary": {"tabular", "image", "text"}, "multiclass": {"tabular", "image", "text"}, "regression": {"tabular", "image", "text"}}
+VERDICT_PASS = "結論：通過"
+
+
+def flow_report(ctx: Ctx, name: str) -> Path:
+    return ctx.project / "reports" / ctx.flow_id / name
+
+
+def unfilled(p: Path, label: str) -> list[str]:
+    if not p.exists():
+        return [f"{label} is missing"]
+    text = p.read_text(encoding="utf-8")
+    n = text.count(TODO_MARK)
+    return [f"{label} still has {n} {TODO_MARK} sections"] if n else []
+
+
+def holdout_references(project: Path) -> list[str]:
+    hits = []
+    for d in ("src", "notebooks"):
+        for p in (project / d).rglob("*"):
+            if p.is_file() and p.suffix in (".py", ".ipynb", ".r", ".sql", ".sh") and "holdout" in p.read_text(encoding="utf-8", errors="replace").lower():
+                hits.append(str(p.relative_to(project)))
+    return [f"{h} mentions 'holdout'; nothing before stage 7 and no delivered file may reference the test set" for h in hits]
+
+
+def read_json(p: Path) -> dict:
+    try:
+        return _json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def src_hashes(project: Path) -> dict:
+    import hashlib
+    return {str(p.relative_to(project)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((project / "src").rglob("*.py"))}
+
+
+def smoke_current(ctx: Ctx) -> list[str]:
+    rec = read_json(ctx.project / "logs" / f"smoke_{ctx.flow_id}.json")
+    if not rec.get("ok"):
+        return [f"logs/smoke_{ctx.flow_id}.json is missing or failed; run smoke_test.py"]
+    if rec.get("src_hashes") != src_hashes(ctx.project):
+        return ["src/ changed after the last passing smoke test; rerun smoke_test.py"]
+    return []
+
+
+def newer_than(p: Path, others: list[Path]) -> bool:
+    t = p.stat().st_mtime
+    return all(t >= o.stat().st_mtime for o in others if o.exists())
+
+
+def verdict(p: Path) -> str | None:
+    if not p.exists():
+        return None
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith("結論："):
+            return line.strip()
+    return None
+
+
+# ---------------------------------------------------------------- stage 0: problem
+
+@rule("0")
+def brief_complete(ctx: Ctx) -> list[str]:
+    """Stage 0 exit: task_brief.md has goal, metric, success criterion and constraints (SPEC 5)."""
+    if state.BRIEF_REL not in ctx.artifacts("0"):
+        return ["register task_brief.md with state.py add-artifact in stage 0"]
+    p = ctx.project / state.BRIEF_REL
+    out = unfilled(p, "task_brief.md")
+    b = state.read_brief(ctx.project)
+    if b is None:
+        return out + ["task_brief.md has no valid machine-readable block (<!-- vds-brief:begin --> ... <!-- vds-brief:end -->)"]
+    tt = b.get("task_type")
+    if tt not in TASK_TYPES:
+        out.append(f"task_type must be one of {sorted(TASK_TYPES)}")
+    if not b.get("goal") or TODO_MARK in str(b.get("goal")) or "待填" in str(b.get("goal")):
+        out.append("goal is empty")
+    if not isinstance(b.get("constraints"), list) or not b["constraints"] or any("待填" in str(c) for c in b["constraints"]):
+        out.append("constraints must be a non-empty list (write [\"無\"] when there are none)")
+    mr = b.get("max_rounds")
+    if not isinstance(mr, int) or mr < 1:
+        out.append("max_rounds must be a positive integer (default 10)")
+    if tt != "analysis":
+        if b.get("metric") not in METRICS:
+            out.append(f"metric must be one of {sorted(METRICS)}")
+        if b.get("direction") not in ("max", "min"):
+            out.append("direction must be max or min")
+        try:
+            float(b.get("success_threshold"))
+        except (TypeError, ValueError):
+            out.append("success_threshold must be a number")
+        if not b.get("target") or "待填" in str(b.get("target")):
+            out.append("target is empty")
+    return out
+
+
+# ---------------------------------------------------------------- stage 3: route
+
+@rule("3")
+def route_chosen(ctx: Ctx) -> list[str]:
+    """Stage 3 exit: the route is one of the five and fits the task type."""
+    r = ctx.flow.get("route")
+    if r not in state.ROUTES:
+        return [f"set the route with state.py set-route (one of {', '.join(state.ROUTES)})"]
+    tt = (state.read_brief(ctx.project) or {}).get("task_type")
+    if tt in ROUTE_FOR_TASK and r not in ROUTE_FOR_TASK[tt]:
+        return [f"route {r} does not fit task_type {tt} (allowed: {sorted(ROUTE_FOR_TASK[tt])})"]
+    return []
+
+
+# ---------------------------------------------------------------- stage 4: validation design
+
+@rule("4")
+def holdout_sealed(ctx: Ctx) -> list[str]:
+    """Stage 4 exit: split.py sealed a test set and wrote the split record (SPEC 5)."""
+    rec_p = ctx.project / "experiments" / ctx.flow_id / "split.json"
+    rec = read_json(rec_p)
+    if not rec:
+        return [f"experiments/{ctx.flow_id}/split.json is missing; split with split.py or split_time.py"]
+    out = []
+    test = ctx.project / "data/holdout" / ctx.flow_id / "test.parquet"
+    try:
+        if not test.is_file() or test.stat().st_size == 0:
+            out.append(f"sealed test set data/holdout/{ctx.flow_id}/test.parquet is missing")
+    except PermissionError:
+        out.append("cannot see data/holdout from the sandbox; run this check through state.py advance")
+    train = ctx.project / rec.get("train_file", "")
+    if not train.is_file() or _sha256(train) != rec.get("train_sha256"):
+        out.append("the development set is missing or changed after the split")
+    if rec.get("group") and rec.get("group_values_in_both"):
+        out.append(f"{rec['group_values_in_both']} values of {rec['group']} are in both sets")
+    if rec.get("method") == "time" and not rec.get("time_ordered", False):
+        out.append("time split record does not confirm test rows are later than development rows")
+    return out
+
+
+# ---------------------------------------------------------------- stage 5: cleaning and features
+
+@rule("5")
+def pipeline_reviewed(ctx: Ctx) -> list[str]:
+    """Stage 5 exit: a rerunnable pipeline in src/, feature list, and a passed leakage review (SPEC 5)."""
+    out = []
+    if not (ctx.project / "src/pipeline.py").exists():
+        out.append("src/pipeline.py is missing")
+    out += holdout_references(ctx.project)
+    out += smoke_current(ctx)
+    log = flow_report(ctx, "cleaning_log.md")
+    if not log.exists() or not log.read_text(encoding="utf-8").strip():
+        out.append(f"reports/{ctx.flow_id}/cleaning_log.md is missing or empty")
+    if ctx.flow.get("route") == "analysis":
+        out += unfilled(flow_report(ctx, "analysis.md"), f"reports/{ctx.flow_id}/analysis.md")
+        return out
+    fl = flow_report(ctx, "feature_list.md")
+    out += unfilled(fl, f"reports/{ctx.flow_id}/feature_list.md")
+    lr = flow_report(ctx, "leakage_review.md")
+    v = verdict(lr)
+    if v is None:
+        out.append(f"reports/{ctx.flow_id}/leakage_review.md has no verdict; ask the leakage-reviewer agent")
+    elif v != VERDICT_PASS:
+        out.append(f"leakage review did not pass ({v}); fix the pipeline and review again")
+    elif not newer_than(lr, [fl, *sorted((ctx.project / "src").rglob("*.py"))]):
+        out.append("src/ or the feature list changed after the leakage review; review again")
+    return out
+
+
+# ---------------------------------------------------------------- stage 6: modeling loop
+
+@rule("6")
+def modeling_stopped(ctx: Ctx) -> list[str]:
+    """Stage 6 exit: baseline first, rounds within the limit, a stop condition, a best checkpoint (SPEC 5)."""
+    out = []
+    rp = ctx.project / "experiments" / ctx.flow_id / "rounds.jsonl"
+    rounds = [_json.loads(l) for l in rp.read_text().splitlines() if l.strip()] if rp.exists() else []
+    if not rounds:
+        return [f"experiments/{ctx.flow_id}/rounds.jsonl has no rounds; train with train.py"]
+    if not rounds[0].get("baseline"):
+        out.append("round 1 is not a baseline model")
+    mr = (state.read_brief(ctx.project) or {}).get("max_rounds", 10)
+    if len(rounds) > mr:
+        out.append(f"{len(rounds)} rounds exceed max_rounds {mr}")
+    st = read_json(ctx.project / "experiments" / ctx.flow_id / "status.json")
+    if st.get("stop") not in ("success", "no_improvement", "max_rounds"):
+        out.append("no stop condition holds yet (success, two rounds without improvement, or max_rounds)")
+    if not st.get("best_checkpoint") or not (ctx.project / st["best_checkpoint"]).exists():
+        out.append("the best round has no checkpoint")
+    if not (ctx.project / "src/predict.py").exists():
+        out.append("src/predict.py is missing; evaluate_holdout.py runs it")
+    out += smoke_current(ctx)
+    out += holdout_references(ctx.project)
+    return out
+
+
+# ---------------------------------------------------------------- stage 7: evaluation
+
+@rule("7")
+def evaluated_once_and_reviewed(ctx: Ctx) -> list[str]:
+    """Stage 7 exit: the test set used exactly once via evaluate_holdout.py; report reviewed (SPEC 5)."""
+    out = []
+    ap = ctx.project / state.ACCESS_REL
+    recs = [_json.loads(l) for l in ap.read_text().splitlines() if l.strip()] if ap.exists() else []
+    mine = [r for r in recs if r.get("flow") == ctx.flow_id]
+    rep = flow_report(ctx, "eval_report.md")
+    out += unfilled(rep, f"reports/{ctx.flow_id}/eval_report.md")
+    if ctx.flow.get("route") == "analysis":
+        if mine:
+            out.append("the analysis route must not touch a test set")
+    else:
+        done = [r for r in mine if r.get("status") in ("ok", "failed")]
+        if len(done) != 1 or len([r for r in mine if r.get("status") == "started"]) != 1:
+            out.append(f"expected exactly one evaluate_holdout.py run for {ctx.flow_id}, found {len(done)}")
+        elif done[0].get("status") != "ok":
+            out.append("the only evaluation failed; stop and let the user decide (new data, or a new split marked contaminated)")
+        elif rep.exists():
+            v = done[0].get("value")
+            text = rep.read_text(encoding="utf-8")
+            if v is not None and not any(f"{v:.{k}f}" in text for k in (2, 3, 4)):
+                out.append(f"eval_report.md does not state the test set value {v:.4f} from evaluate_holdout.py")
+    rv = flow_report(ctx, "eval_review.md")
+    v = verdict(rv)
+    if v is None:
+        out.append(f"reports/{ctx.flow_id}/eval_review.md has no verdict; ask the eval-reviewer agent")
+    elif v != VERDICT_PASS:
+        out.append(f"evaluation review did not pass ({v})")
+    elif rep.exists() and not newer_than(rv, [rep]):
+        out.append("eval_report.md changed after the review; review again")
+    return out
+
+
+# ---------------------------------------------------------------- stage 8: delivery
+
+@rule("8")
+def delivered(ctx: Ctx) -> list[str]:
+    """Stage 8 exit: the notebook ran from a fresh kernel as delivered; one-page summary (SPEC 5)."""
+    out = []
+    nbs = [a for a in ctx.artifacts("8") if a.endswith(".ipynb")]
+    if not nbs:
+        out.append("register the delivered notebook (.ipynb) in stage 8")
+    for nb in nbs:
+        p = ctx.path(nb)
+        rec = read_json(ctx.project / "logs" / f"notebook_{p.stem}.json")
+        if not rec.get("ok"):
+            out.append(f"{nb} has no successful run_notebook.py record")
+            continue
+        if rec.get("sha256_ipynb") != (_sha256(p) if p.exists() else None):
+            out.append(f"{nb} changed after it ran; run run_notebook.py again")
+        py = p.with_suffix(".py")
+        if py.exists() and rec.get("sha256_py") != _sha256(py):
+            out.append(f"{py.relative_to(ctx.project)} changed after the run; run run_notebook.py again")
+    out += unfilled(flow_report(ctx, "summary.md"), f"reports/{ctx.flow_id}/summary.md")
+    out += holdout_references(ctx.project)
+    return out
+
+
 def check(project: Path, flow_id: str, data: dict | None = None) -> dict:
     data = state.load_state(project) if data is None else data
     flow = state.get_flow(data, flow_id)

@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""The only reader of the sealed test set. Evaluates a flow's best model once, in stage 7.
+
+Refuses when: the flow is not in stage 7; its route is analysis (no test set);
+logs/holdout_access.jsonl already has a record for the flow (any status: the
+test set is used once, SPEC 5); the smoke test record is missing, failed, or
+older than src/; the best round has no checkpoint.
+
+How the model is applied without running agent code outside the sandbox
+(MANIFEST: it executes no code passed in by the agent):
+  - it takes no code, command or path to run from its arguments;
+  - it runs the project's fixed entry point src/predict.py inside an OS sandbox
+    that cannot read data/holdout/, cannot write anywhere in the project, and has
+    no network. The sandbox gets the test features only, never the target;
+  - before touching the test set it runs the same sandboxed call on development
+    rows, so an interface error costs nothing.
+macOS uses sandbox-exec (tested). Linux uses bubblewrap (NOT verified on real
+hardware). Without either, it refuses.
+
+The access record is written before the test set is read, so a crash still
+counts as the one use. A lock file serializes concurrent calls.
+
+Writes: one line in logs/holdout_access.jsonl (started, then ok or failed) and
+reports/<flow>/test_metrics.json (the name avoids "holdout" so a delivery
+notebook can read it and still pass the static holdout check). Prints the metrics as JSON.
+Usage: evaluate_holdout.py --flow ID [--project DIR]
+Run unsandboxed through its excludedCommands entry, with the project interpreter.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
+import state  # noqa: E402
+
+PREDICT_TIMEOUT = 3600
+
+
+class Refused(Exception):
+    pass
+
+
+def now() -> str:
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def access_records(project: Path, flow: str | None = None) -> list[dict]:
+    p = project / state.ACCESS_REL
+    recs = [json.loads(l) for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
+    return [r for r in recs if flow is None or r.get("flow") == flow]
+
+
+def append_access(project: Path, rec: dict) -> None:
+    p = project / state.ACCESS_REL
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def score_predictions(brief: dict, y_true, pred) -> dict:
+    """Score a predictions frame from src/predict.py against the true target."""
+    import numpy as np
+    sys.path.insert(0, str(PLUGIN_ROOT / "skills/model-training/scripts"))
+    import train
+    metric = brief["metric"]
+    proba_cols = [c for c in pred.columns if c.startswith("proba_")]
+    proba = classes = None
+    if metric == "roc_auc":
+        if not proba_cols:
+            raise Refused("roc_auc needs proba_<class> columns")
+        classes = np.array([c[len("proba_"):] for c in proba_cols], dtype=object)
+        proba = pred[proba_cols].to_numpy(dtype=float)
+        y_cmp = np.asarray(y_true).astype(str)
+        return {"metric": metric, "value": train.metric_value(metric, y_cmp, None, proba, list(classes),
+                                                                None if brief.get("positive_class") is None else str(brief["positive_class"]))}
+    yp = pred["prediction"].to_numpy()
+    yt = np.asarray(y_true)
+    if brief["task_type"] in train.CLASSIFICATION:
+        yp, yt = yp.astype(str), yt.astype(str)
+        pos = None if brief.get("positive_class") is None else str(brief["positive_class"])
+    else:
+        yp, yt, pos = yp.astype(float), yt.astype(float), None
+    return {"metric": metric, "value": train.metric_value(metric, yt, yp, None, None, pos)}
+
+
+def sandbox_cmd(project: Path, tmp: Path, argv: list[str]) -> list[str]:
+    proj = os.path.realpath(project)
+    t = os.path.realpath(tmp)
+    if platform.system() == "Darwin" and shutil.which("sandbox-exec"):
+        prof = tmp / "predict.sb"
+        prof.write_text(
+            "(version 1)\n(allow default)\n"
+            f'(deny file-read* (subpath "{proj}/data/holdout"))\n'
+            f'(deny file-write* (subpath "{proj}"))\n'
+            f'(allow file-write* (subpath "{t}"))\n'
+            "(deny network*)\n")
+        return ["sandbox-exec", "-f", str(prof)] + argv
+    if platform.system() == "Linux" and shutil.which("bwrap"):
+        # NOT verified on real hardware.
+        return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+                "--tmpfs", f"{proj}/data/holdout", "--bind", t, t, "--unshare-net", "--chdir", proj, "--"] + argv
+    raise Refused("no OS sandbox to run src/predict.py in (macOS sandbox-exec or Linux bwrap); refusing to evaluate")
+
+
+def run_predictor(project: Path, py: str, X, model: Path, state_dir: Path, label: str) -> tuple:
+    import pandas as pd
+    tmp = Path(tempfile.mkdtemp(prefix=f"vds-eval-{label}-"))
+    os.chmod(tmp, 0o700)
+    try:
+        X.to_parquet(tmp / "x.parquet", index=False)
+        argv = [py, str(project / "src/predict.py"), "--input", str(tmp / "x.parquet"), "--output", str(tmp / "pred.parquet"),
+                "--model", str(model), "--state-dir", str(state_dir)]
+        r = subprocess.run(sandbox_cmd(project, tmp, argv), cwd=project, capture_output=True, text=True, timeout=PREDICT_TIMEOUT)
+        if r.returncode:
+            return None, r.stderr.strip().splitlines()[-15:]
+        pred = pd.read_parquet(tmp / "pred.parquet")
+        if len(pred) != len(X):
+            return None, [f"src/predict.py wrote {len(pred)} rows for {len(X)} inputs"]
+        return pred, None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def baseline_score(brief: dict, train_df, y_test) -> dict:
+    import numpy as np
+    import pandas as pd
+    target = brief["target"]
+    yt = train_df[target]
+    n = len(y_test)
+    if brief["task_type"] in ("binary", "multiclass"):
+        shares = yt.astype(str).value_counts(normalize=True)
+        pred = pd.DataFrame({"prediction": [shares.index[0]] * n})
+        for c, v in shares.items():
+            pred[f"proba_{c}"] = v
+    else:
+        pred = pd.DataFrame({"prediction": np.full(n, float(yt.astype(float).mean()))})
+    s = score_predictions(brief, y_test, pred)
+    s["model"] = "majority class / prior" if brief["task_type"] in ("binary", "multiclass") else "training mean"
+    return s
+
+
+def run(a) -> dict:
+    import pandas as pd
+    project = Path(a.project).resolve() if a.project else state.find_project()
+    if project is None:
+        raise Refused("no vibe-data-sci project here")
+    flow = state.get_flow(state.load_state(project), a.flow)
+    if flow["stage"] != "7":
+        raise Refused(f"flow {a.flow} is in stage {flow['stage']}; the test set is evaluated only in stage 7")
+    if flow.get("route") == "analysis":
+        raise Refused("the analysis route has no test set")
+    brief = state.read_brief(project) or {}
+    split = project / "data/holdout" / a.flow / "split.json"
+    test_p = project / "data/holdout" / a.flow / "test.parquet"
+    if not split.exists() or not test_p.exists():
+        raise Refused(f"flow {a.flow} has no sealed test set")
+    srec = json.loads(split.read_text())
+    status_p = project / "experiments" / a.flow / "status.json"
+    status = json.loads(status_p.read_text()) if status_p.exists() else {}
+    if not status.get("best_checkpoint") or not (project / status["best_checkpoint"]).exists():
+        raise Refused("experiments/<flow>/status.json names no best checkpoint; finish stage 6")
+    smoke_p = project / "logs" / f"smoke_{a.flow}.json"
+    smoke = json.loads(smoke_p.read_text()) if smoke_p.exists() else {}
+    sys.path.insert(0, str(PLUGIN_ROOT / "skills/model-training/scripts"))
+    import train
+    if not smoke.get("ok") or smoke.get("src_hashes") != train.src_hashes(project):
+        raise Refused("the smoke test is missing, failed, or older than src/; run smoke_test.py")
+    model = project / status["best_checkpoint"]
+    state_dir = project / "checkpoints" / a.flow / "pipeline"
+    py = sys.executable
+    dev = pd.read_parquet(project / srec["train_file"])
+    target = brief["target"]
+    lock_p = project / "logs" / ".holdout_access.lock"
+    with open(lock_p, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if access_records(project, a.flow):
+            raise Refused(f"the test set of flow {a.flow} was already used; it is used once (SPEC 5). "
+                          "If the evaluation is invalid, stop and let the user choose: new data, or a new split marked contaminated")
+        pre, err = run_predictor(project, py, dev.drop(columns=[target]).head(50), model, state_dir, "preflight")
+        if pre is None:
+            raise Refused("preflight on development rows failed; the test set was not touched. src/predict.py said: " + " | ".join(err or []))
+        start = {"flow": a.flow, "stage": "7", "status": "started", "at": now(), "checkpoint": status["best_checkpoint"],
+                 "best_round": status.get("best_round"), "pid": os.getpid()}
+        append_access(project, start)
+        result = {"flow": a.flow, "at": start["at"], "checkpoint": status["best_checkpoint"], "best_round": status.get("best_round")}
+        try:
+            if sha256(test_p) != srec.get("test_sha256"):
+                raise Refused("the sealed test set changed after the split")
+            test = pd.read_parquet(test_p)
+            pred, err = run_predictor(project, py, test.drop(columns=[target]), model, state_dir, "test")
+            if pred is None:
+                raise Refused("src/predict.py failed on the test set: " + " | ".join(err or []))
+            score = score_predictions(brief, test[target], pred)
+            base = baseline_score(brief, dev, test[target])
+            result.update({
+                "status": "ok", "rows": int(len(test)), "metric": score["metric"], "value": round(score["value"], 6),
+                "baseline": {"model": base["model"], "value": round(base["value"], 6)},
+                "success_threshold": brief.get("success_threshold"),
+                "meets_success": bool(train.meets(score["metric"], score["value"], brief["success_threshold"])),
+                "cv_best": status.get("best_cv"),
+                "diagnostics": {"feature_rows_in_both_sets": srec.get("feature_rows_in_both"),
+                                "group_values_in_both_sets": srec.get("group_values_in_both"),
+                                "split_method": srec.get("method"), "dedupe": srec.get("dedupe")},
+            })
+        except Exception as e:
+            result.update({"status": "failed", "error": f"{type(e).__name__}: {e}"[:1500]})
+        append_access(project, {**start, "status": result["status"], "at": now(),
+                                **({k: result[k] for k in ("metric", "value", "baseline", "meets_success")} if result["status"] == "ok" else {"error": result.get("error")})})
+    out_p = project / "reports" / a.flow / "test_metrics.json"
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Evaluate a flow's best model on its sealed test set, once, in stage 7.")
+    ap.add_argument("--flow", required=True)
+    ap.add_argument("--project")
+    a = ap.parse_args()
+    try:
+        out = run(a)
+    except (Refused, state.StateError) as e:
+        print(json.dumps({"error": str(e)}, ensure_ascii=False))
+        return 1
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 0 if out.get("status") == "ok" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

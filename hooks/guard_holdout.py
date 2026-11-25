@@ -56,8 +56,14 @@ def evaluate_invocation(cmd: str, project: Path) -> str | None:
     return None
 
 
+ACCESS_LOG_NAME = re.compile(r"logs/holdout_access\.jsonl", re.IGNORECASE)
+
+
 def check_shell(cmd: str, project: Path) -> None:
-    if not HOLDOUT_WORD.search(unicodedata.normalize("NFC", cmd)):
+    text = unicodedata.normalize("NFC", cmd)
+    # The access log is not the test set; reading it is how reviewers check the single use.
+    # Writes to it are blocked by guard_state.py and the sandbox.
+    if not HOLDOUT_WORD.search(ACCESS_LOG_NAME.sub("", text)):
         return
     flow_id = evaluate_invocation(cmd, project)
     if flow_id is None:

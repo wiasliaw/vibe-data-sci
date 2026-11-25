@@ -49,6 +49,7 @@ def trusted_commands(py: str) -> list[str]:
     return [
         f"python3 {root}/scripts/state.py *",
         f"python3 {root}/scripts/scaffold.py *",
+        f"python3 {root}/scripts/check_stage.py *",
         f"{py} {root}/scripts/evaluate_holdout.py *",
         f"{py} {root}/skills/data-access/scripts/snapshot.py *",
         f"{py} {root}/skills/data-access/scripts/estimate_size.py *",

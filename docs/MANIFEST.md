@@ -51,7 +51,7 @@
 | [x] | `templates/eval_report.md` | 評估報告 |
 | [x] | `templates/summary.md` | 一頁摘要 |
 | [x] | `templates/nn_config.yaml` | 神經網路超參數設定 |
-| [ ] | `templates/finetune_config.yaml` | 微調設定 |
+| [x] | `templates/finetune_config.yaml` | 微調設定 |
 
 完成條件：每份範本的欄位足以讓對應的 `check_stage.py` 檢查通過與否。
 
@@ -90,7 +90,7 @@
 |---|---|---|---|
 | [x] | `skills/data-profiling/SKILL.md` | 資料概況流程；可單獨使用 | 不走完整流程也能呼叫 |
 | [x] | `skills/data-profiling/scripts/profile.py` | 表格資料概況 | 欄位型態、缺失、分布、異常、重複、與目標的關係 |
-| [ ] | `skills/data-profiling/scripts/profile_media.py` | 影像與文字概況 | 影像尺寸、文字長度、類別分布、重複樣本 |
+| [x] | `skills/data-profiling/scripts/profile_media.py` | 影像與文字概況 | 影像尺寸、文字長度、類別分布、重複樣本 |
 
 ## 技能：data-exploration（探索模式）
 
@@ -115,23 +115,23 @@
 | [x] | `skills/model-training/SKILL.md` | 共用規則：基準先行、防洩漏、實驗紀錄、停止條件、過夜機制 | |
 | [x] | `skills/model-training/tabular.md` | 樹模型 | |
 | [x] | `skills/model-training/neural.md` | 神經網路（兩個框架） | 含早停、混合精度、與樹模型比較的要求 |
-| [ ] | `skills/model-training/timeseries.md` | 時間序列 | 含依時間切分、回測、簡單基準 |
-| [ ] | `skills/model-training/vision.md` | 影像微調 | 含預訓練模型選擇、資料增強、依來源切分 |
-| [ ] | `skills/model-training/text.md` | 文字微調 | 含長度分布與截斷策略 |
+| [x] | `skills/model-training/timeseries.md` | 時間序列 | 含依時間切分、回測、簡單基準 |
+| [x] | `skills/model-training/vision.md` | 影像微調 | 含預訓練模型選擇、資料增強、依來源切分 |
+| [x] | `skills/model-training/text.md` | 文字微調 | 含長度分布與截斷策略 |
 | [x] | `skills/model-training/scripts/split.py` | 切分並封存測試集 | 支援隨機、分層、依群組；來自入口 B 的流程改用確認集作為測試集，不重新切分 |
-| [ ] | `skills/model-training/scripts/split_time.py` | 依時間切分 | 測試集時間晚於訓練集 |
+| [x] | `skills/model-training/scripts/split_time.py` | 依時間切分 | 測試集時間晚於訓練集 |
 | [x] | `skills/model-training/scripts/smoke_test.py` | 小樣本跑通整條管線 | 失敗時不得啟動正式訓練 |
 | [x] | `skills/model-training/scripts/train.py` | 樹模型訓練 | 背景執行、檢查點、續跑、進度檔 |
 | [x] | `skills/model-training/scripts/train_torch.py` | PyTorch 訓練 | 同上；後端由設定檔決定 |
 | [x] | `skills/model-training/scripts/train_tf.py` | TensorFlow 訓練 | 同上；介面與 PyTorch 版一致 |
 | [x] | `skills/model-training/scripts/find_batch_size.py` | 依可用記憶體找批次大小 | 回傳不會記憶體不足的最大值 |
 | [x] | `skills/model-training/scripts/gpu_monitor.py` | GPU 使用狀況寫入進度檔 | MPS 實測通過；CUDA 有實作但標明未經實機驗證；無 GPU 時不報錯 |
-| [ ] | `skills/model-training/scripts/lag_features.py` | 滯後特徵 | 不使用未來資訊 |
-| [ ] | `skills/model-training/scripts/backtest.py` | 回測 | 滾動或擴展視窗 |
-| [ ] | `skills/model-training/scripts/finetune_torch.py` | PyTorch 微調 | 背景執行、檢查點、續跑 |
-| [ ] | `skills/model-training/scripts/finetune_tf.py` | TensorFlow 微調 | 同上；預訓練模型用 KerasHub（Transformers v5 已移除 TensorFlow） |
-| [ ] | `skills/model-training/scripts/dataloaders/image.py` | 影像資料載入 | |
-| [ ] | `skills/model-training/scripts/dataloaders/text.py` | 文字資料載入 | |
+| [x] | `skills/model-training/scripts/lag_features.py` | 滯後特徵 | 不使用未來資訊 |
+| [x] | `skills/model-training/scripts/backtest.py` | 回測 | 滾動或擴展視窗 |
+| [x] | `skills/model-training/scripts/finetune_torch.py` | PyTorch 微調 | 背景執行、檢查點、續跑 |
+| [x] | `skills/model-training/scripts/finetune_tf.py` | TensorFlow 微調 | 同上；預訓練模型用 KerasHub（Transformers v5 已移除 TensorFlow） |
+| [x] | `skills/model-training/scripts/dataloaders/image.py` | 影像資料載入 | |
+| [x] | `skills/model-training/scripts/dataloaders/text.py` | 文字資料載入 | |
 
 ## 評測集
 

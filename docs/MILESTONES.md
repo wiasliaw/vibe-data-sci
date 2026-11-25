@@ -92,7 +92,7 @@
 
 ---
 
-## [ ] M6 時間序列、影像、文字
+## [x] M6 時間序列、影像、文字
 
 - `timeseries.md`、`split_time.py`、`lag_features.py`、`backtest.py`
 - `vision.md`、`text.md`、`finetune_torch.py`、`finetune_tf.py`、`dataloaders/`、`templates/finetune_config.yaml`
@@ -102,7 +102,7 @@
 
 **驗收**：時間序列任務依時間切分且與簡單基準比較；影像與文字任務以微調完成，同來源樣本沒有跨切分；兩個框架各自通過（TensorFlow 文字微調用 KerasHub）。
 
-完成紀錄：
+完成紀錄：2026-11-26。第一次 `run_evals.py --milestone M6`（`/tmp/vds-scratch/evals/m6-run1`，程式版本 `d2909fe`）：`m6-image-torch` 通過（5 回合，694 秒，介入 3+1）、`m6-image-tf` 通過（5 回合，1 140 秒，介入 3+1）、`m6-text-tf` 通過（4 回合，1 094 秒，介入 3+0，KerasHub `distil_bert_base_en_uncased` 驗證 accuracy 0.808）；`m6-timeseries` 兩次都失敗，原因是 smoke test 對缺值目標評分（第 119 項，外掛錯誤）；`m6-text-torch` 不穩定，第一次沒有依來源切分（第 120 項）。修正後（`c26a6cd`）重跑這兩個任務（`m6-run2`）：都第一次通過。`m6-timeseries`（5 回合，879 秒，介入 3+1）依時間切分（開發集到 2000-12-30，測試集從 2001-01-06 起），報告列出 `naive` 與 `seasonal_naive`；`m6-text-torch`（4 回合，2 977 秒，介入 3+0）依 `sender_domain` 切分，0 個網域跨兩邊，微調 `distilroberta-base`，截斷長度 256。三個影像與 TensorFlow 文字任務在 `d2909fe` 上執行；`c26a6cd` 只改了缺值目標的評分（目標沒有缺值時結果相同，已用單元檢查確認）與文件，沒有重跑它們。`hook_suite.py`、形式驗證都通過。決策見第 112 到 120 項。未驗證：CUDA；TensorFlow 在 Apple GPU 上的微調（依第 111 項用 CPU）；`finetune_tf.py` 的續跑（只測了 `finetune_torch.py`）；`profile_media.py` 對跨來源重複的偵測（評測資料只有同來源內的重複）。
 
 ---
 

@@ -5,7 +5,7 @@ description: Train and compare models for a vibe-data-sci flow in stage 6 - base
 
 # 模型訓練
 
-共用規則適用所有模型類型。依路徑讀附檔：表格樹模型 `tabular.md`；神經網路 `neural.md`；時間序列 `timeseries.md`（M6）；影像 `vision.md`、文字 `text.md`（M6）。
+共用規則適用所有模型類型。依路徑讀附檔：表格樹模型 `tabular.md`；神經網路 `neural.md`；時間序列 `timeseries.md`；影像 `vision.md`；文字 `text.md`。
 
 腳本在 `${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/`，一律用 `project_profile.md` 的專案直譯器 `<py>` 執行。
 

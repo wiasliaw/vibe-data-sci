@@ -310,6 +310,11 @@ def holdout_sealed(ctx: Ctx) -> list[str]:
         out.append(f"{rec['group_values_in_both']} values of {rec['group']} are in both sets")
     if rec.get("method") == "time" and not rec.get("time_ordered", False):
         out.append("time split record does not confirm test rows are later than development rows")
+    brief = state.read_brief(ctx.project) or {}
+    if (brief.get("task_type") == "forecast" or ctx.flow.get("route") == "timeseries") and rec.get("method") != "time":
+        out.append("a forecast needs a time-ordered split (split_time.py); a random split lets the model see the future")
+    if brief.get("group_column") and rec.get("method") not in ("group", "parent_confirmation_set") and brief.get("task_type") != "forecast":
+        out.append(f"task_brief.md names group_column {brief['group_column']!r}; split with split.py --method group so no group spans both sets")
     return out
 
 
@@ -364,6 +369,12 @@ def modeling_stopped(ctx: Ctx) -> list[str]:
         out.append("the best round has no checkpoint")
     if not (ctx.project / "src/predict.py").exists():
         out.append("src/predict.py is missing; evaluate_holdout.py runs it")
+    route = ctx.flow.get("route")
+    models = {r.get("model") for r in rounds}
+    if route == "timeseries" and not {"naive", "seasonal_naive"} <= models:
+        out.append("forecasting needs both naive and seasonal_naive backtest rounds to compare against (SPEC 8)")
+    if route in ("image", "text") and not any(r.get("pretrained") for r in rounds):
+        out.append(f"the {route} route fine-tunes a pretrained model; no round records one (finetune_torch.py or finetune_tf.py)")
     out += smoke_current(ctx)
     out += holdout_references(ctx.project)
     return out

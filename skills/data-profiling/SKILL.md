@@ -5,7 +5,7 @@ description: Profile a tabular dataset and write the profile report with its sus
 
 # 資料概況
 
-產出兩份檔案，`reports/profile_<名稱>.md`（報告與疑點清單）與 `reports/profile_<名稱>.json`（所有數字）。可以單獨使用，不需要走完整流程。影像與文字資料用 `profile_media.py`（M6）。
+產出兩份檔案，`reports/profile_<名稱>.md`（報告與疑點清單）與 `reports/profile_<名稱>.json`（所有數字）。可以單獨使用，不需要走完整流程。影像與文字資料另外跑 `profile_media.py --kind image|text`，輸出 `reports/profile_<名稱>_media.md`，疑點編號 M01 起；data-profiler 把它併入概況報告的疑點清單。
 
 ## 步驟
 

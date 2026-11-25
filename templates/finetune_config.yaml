@@ -1,0 +1,21 @@
+# Fine-tuning settings for finetune_torch.py and finetune_tf.py. Copy to experiments/<flow>/ft_round_<N>.yaml.
+# Only pretrained models are fine-tuned; architectures are not designed from scratch (DECISIONS 7).
+modality: image             # image | text
+model: resnet18             # torch image: torchvision name (resnet18, mobilenet_v3_small, efficientnet_b0)
+                            # torch text:  Hugging Face id (google/bert_uncased_L-2_H-128_A-2, distilbert-base-uncased)
+                            # tf image:    keras.applications name (mobilenet_v2, efficientnet_b0)
+                            # tf text:     KerasHub preset (bert_tiny_en_uncased, distil_bert_base_en_uncased)
+path_column: path           # image: column with the image path
+image_root: null            # image: folder the relative paths start from (absolute path)
+image_size: 96              # image: resize to this square size
+augment: true               # image: random flip and small crops during training
+text_column: text           # text: column with the text
+max_length: 128             # text: truncation length in tokens; choose it from the length distribution
+freeze_backbone_epochs: 1   # train only the new head for this many epochs first
+learning_rate: 0.0003
+batch_size: 32
+epochs: 6
+patience: 2                 # epochs without improvement on the validation split
+val_fraction: 0.15          # validation split from the development set, by group when the split was by group
+device: auto                # auto (from project_profile.md) | cuda | mps | gpu | cpu
+seed: 0

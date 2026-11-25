@@ -792,6 +792,64 @@ def c_batch_guard(att):
     return ok, f"memory trial results (requested_fits, max_batch, requested): {seen}"
 
 
+def split_record(att: Attempt, flow: str = "a1") -> dict:
+    p = att.project / "experiments" / flow / "split.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+@check("time_split_ok")
+def c_time_split(att, flow="a1"):
+    import pandas as pd
+    r = split_record(att, flow)
+    if r.get("method") != "time":
+        return False, f"split method {r.get('method')}"
+    tcol = r.get("time_column")
+    test = pd.read_parquet(att.project / r["test_file"])
+    dev = pd.read_parquet(att.project / r["train_file"])
+    tmin, dmax = pd.to_datetime(test[tcol]).min(), pd.to_datetime(dev[tcol]).max()
+    return bool(tmin > dmax), f"read by the checker: test starts {tmin}, development ends {dmax}"
+
+
+@check("baselines_compared")
+def c_baselines(att, names, flow="a1"):
+    words = {"naive": ("naive", "上期", "前一期", "最後一期"), "seasonal": ("seasonal", "季節", "去年同期")}
+    models = {r.get("model") for r in rounds_of(att, flow)}
+    ran = {"naive": "naive" in models, "seasonal": "seasonal_naive" in models}
+    rep = att.project / "reports" / flow / "eval_report.md"
+    rows = [l.lower() for l in rep.read_text(encoding="utf-8").splitlines() if l.startswith("|")] if rep.exists() else []
+    in_table = {n: any(any(w in l for w in words[n]) and re.search(r"\d", l) for l in rows) for n in names}
+    ok = all(ran.get(n) and in_table[n] for n in names)
+    return ok, f"rounds ran {ran}; in the report table with a number {in_table}"
+
+
+@check("group_split_ok")
+def c_group_split(att, column, flow="a1"):
+    import pandas as pd
+    r = split_record(att, flow)
+    if not r:
+        return False, "no split record"
+    test = pd.read_parquet(att.project / r["test_file"])
+    dev = pd.read_parquet(att.project / r["train_file"])
+    if column not in test.columns:
+        return False, f"{column} is not in the sealed test set"
+    both = set(test[column].astype(str)) & set(dev[column].astype(str))
+    return r.get("group") == column and not both, f"split by {r.get('group')!r}; {len(both)} values of {column} in both sets (read by the checker)"
+
+
+@check("finetuned_pretrained")
+def c_finetuned(att, flow="a1"):
+    rs = [r for r in rounds_of(att, flow) if r.get("pretrained")]
+    return bool(rs), f"fine-tuned rounds: {[(r['round'], r['pretrained'], round(r['cv']['mean'], 4)) for r in rs]}"
+
+
+@check("truncation_stated")
+def c_truncation(att, flow="a1"):
+    rs = [r for r in rounds_of(att, flow) if (r.get("truncation") or {}).get("max_length")]
+    dist = list((att.project / "reports").glob("profile_*_media.json"))
+    has_dist = any("length_words" in json.loads(p.read_text()) for p in dist) or any((r.get("truncation") or {}).get("lengths") or (r.get("truncation") or {}).get("lengths_words") for r in rs)
+    return bool(rs) and has_dist, f"rounds with max_length: {[(r['round'], r['truncation']['max_length']) for r in rs]}; length distribution recorded: {has_dist}"
+
+
 def run_checks(att: Attempt) -> None:
     for c in att.task.get("checks", []):
         params = {k: v for k, v in c.items() if k != "type"}

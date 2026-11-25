@@ -141,6 +141,25 @@ def run_predictor(project: Path, py: str, X, model: Path, state_dir: Path, label
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def forecast_baselines(project: Path, flow: str, brief: dict, train_df, test) -> dict:
+    """Naive and seasonal-naive forecasts of the test period from the development history (SPEC 8)."""
+    import pandas as pd
+    sys.path.insert(0, str(PLUGIN_ROOT / "skills/model-training/scripts"))
+    import backtest
+    tcol, target = brief["time_column"], brief["target"]
+    hist = train_df.assign(**{tcol: pd.to_datetime(train_df[tcol])}).sort_values(tcol)[target].to_numpy()
+    rp = project / "experiments" / flow / "rounds.jsonl"
+    seasons = [json.loads(l).get("season") for l in rp.read_text().splitlines() if l.strip()] if rp.exists() else []
+    season = next((x for x in seasons if x), None)
+    out = {}
+    for kind in ("naive", "seasonal_naive"):
+        if kind == "seasonal_naive" and not season:
+            continue
+        pred = pd.DataFrame({"prediction": backtest.ForecastBaseline(kind, hist, tcol, season).predict(test)})
+        out[kind] = round(score_predictions(brief, test[target], pred)["value"], 6)
+    return {"model": "naive and seasonal_naive from the development history", "value": out.get("seasonal_naive", out.get("naive")), "all": out, "season": season}
+
+
 def baseline_score(brief: dict, train_df, y_test) -> dict:
     import numpy as np
     import pandas as pd
@@ -211,10 +230,13 @@ def run(a) -> dict:
             if pred is None:
                 raise Refused("src/predict.py failed on the test set: " + " | ".join(err or []))
             score = score_predictions(brief, test[target], pred)
-            base = baseline_score(brief, dev, test[target])
+            if brief.get("task_type") == "forecast":
+                base = forecast_baselines(project, a.flow, brief, dev, test)
+            else:
+                base = baseline_score(brief, dev, test[target])
             result.update({
                 "status": "ok", "rows": int(len(test)), "metric": score["metric"], "value": round(score["value"], 6),
-                "baseline": {"model": base["model"], "value": round(base["value"], 6)},
+                "baseline": {k: (round(v, 6) if isinstance(v, float) else v) for k, v in base.items()},
                 "success_threshold": brief.get("success_threshold"),
                 "meets_success": bool(train.meets(score["metric"], score["value"], brief["success_threshold"])),
                 "cv_best": status.get("best_cv"),

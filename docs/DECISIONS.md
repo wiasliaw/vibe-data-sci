@@ -163,3 +163,13 @@
 109. **`probe_env.py --find-python` 把 `project_profile.md` 已記錄的直譯器排在第一位；init 沿用它**。理由：沙盒關閉後的回歸測試（`/tmp/vds-scratch/evals/reg-m4`）中，四個 M4 任務的 agent 都先重跑 init，候選清單沒有已記錄的評測直譯器，agent 因此停下或自建 `.venv` 並安裝套件，`m4-process-failure` 第一次因此卡住（不穩定）。
 110. **審核點可以由使用者明確授權**。使用者在階段開始之後的訊息明確交由 agent 判斷，且 agent 已在摘要提出具體建議時，agent 採用建議，以那則訊息記錄確認，決定文字寫「使用者授權依建議：…」。理由：同一次回歸中，agent 對「依你的判斷繼續」連續 12 次拒絕確認；確認仍然引用真實的使用者訊息，第 34、59 項的條件不變。
 111. **TensorFlow 只在 GPU 與 CPU 的結果一致時才用 GPU 訓練；目前的 Apple Silicon 環境改用 CPU**。實測：tensorflow 2.19.1 加 tensorflow-metal 1.2.0，同一個 Keras 模型的 `predict()` 在 CPU 與 GPU 上最大相差約 2.5（關閉 `jit_compile` 仍然如此）；eager 呼叫相同（差 9.5e-7）；在 GPU 上訓練 5 個 epoch 的模型，以 CPU 推論的準確率 0.506，在 CPU 上訓練的是 0.750。這是 M5 評測 `m5-nn-tf` 中 agent 的 `debugger` 子代理先發現的，我重現確認。做法：`probe_env.py` 在 `project_profile.md` 記錄 `gpu_matches_cpu`；`train_tf.py` 的 `device: auto` 只在一致性檢查通過時用 GPU，否則用 CPU 並在實驗紀錄寫 `device_note`；明確要求 GPU 但檢查不通過時拒絕訓練；`KerasTabularModel` 一律用 `with tf.device("/CPU:0")` 推論，修正原本 `set_visible_devices` 在 TensorFlow 初始化後失敗卻被忽略的錯誤。第 53 項的版本限制不變；它只驗證了 GPU 能執行，沒有驗證結果正確。這符合 SPEC 11「TensorFlow 無法使用 GPU 時，評測在 CPU 上執行，報告中標明」。PyTorch MPS 與 CPU 的差異是 4.8e-7，不受影響。
+
+## 2026-11-25 M6 時間序列、影像、文字
+
+112. **`split_time.py`：測試集是最後 N 個時間點，建議 N 等於預測範圍**。開發集全部早於測試集，可選 `--gap`；切分紀錄寫 `train_max_time`、`test_min_time`、`time_ordered`。理由：評估要對應真實用法，從開發集最後一天往後預測整段。實測：CO2 週資料 `--test-periods 52`，開發集到 2000-12-30，測試集從 2001-01-06 起。
+113. **`lag_features.py` 拒絕短於預測範圍的滯後；滾動視窗在平移預測範圍之後才計算**。理由：預測第 h 步時，最近的已知值在 h 步之前；這條規則用程式強制，不只寫在文件。
+114. **時間序列的建模輪次用 `backtest.py` 的滾動起點回測**；第 1 輪必須是 `naive` 或 `seasonal_naive`，階段 6 的規則要求兩者都跑過；`evaluate_holdout.py` 對預測任務在測試期計算這兩個基準，取代「訓練集平均」。理由：SPEC 8 要求與上期值、季節性等簡單基準比較；第一版的平均值基準（CO2 上 MAE 31.46）沒有比較意義，季節性基準是 1.50、模型是 0.96。
+115. **微調用開發集中的一個驗證切分（依群組時也依群組），不做 K 折**。理由：每折都要微調一次預訓練模型，成本是表格模型的數十倍；`cv.kind` 寫明是驗證切分。預訓練模型：PyTorch 影像用 torchvision、文字用 Transformers（載入時 `attn_implementation="eager"`，因為 MPS 的 `scaled_dot_product_attention` 不支援 dropout，實測）；TensorFlow 影像用 keras.applications、文字用 KerasHub（第 37 項）。範本的小型文字模型用 `google/bert_uncased_L-2_H-128_A-2`，理由：`prajjwal1/bert-tiny` 的設定檔缺 `model_type`，Transformers 5.23 無法載入（實測）。TensorFlow 依第 111 項在 CPU 上訓練。`finetune_tf.py` 續跑時權重來自檢查點、最佳化器重新開始，文件寫明。實測：四種組合各訓練 3 個 epoch，存下的模型都能在 `evaluate_holdout.py` 的作業系統沙盒中、沒有網路時預測；`finetune_torch.py` 在第 2 個 epoch 被終止後從 epoch 2 接續。
+116. **影像與文字的第 1 輪是 `train.py --model dummy`**，它不檢查特徵是否為數值；`smoke_test.py` 在這兩條路徑跳過數值檢查。理由：特徵是路徑或文字，基準只看類別分布。
+117. **各路徑的階段規則**：`forecast` 必須依時間切分；任務說明有 `group_column` 時必須依群組切分；`timeseries` 的階段 6 要有 `naive` 與 `seasonal_naive` 兩輪；`image`、`text` 的階段 6 要有記錄預訓練模型的一輪。
+118. **`profile_media.py` 的疑點編號為 M01 起**，與 `profile.py` 的 S01、data-profiler 的 A01 分開。影像：尺寸、色彩模式、無法開啟的檔案、內容雜湊的重複（分同群組內與跨群組）；文字：字元與字數分布、空白、重複。實測：`image_fashion` 植入的 40 張重複影像全部找到，且都在同一來源內。

@@ -87,8 +87,9 @@ def run(a) -> dict:
         if flow.get("route") == "analysis":
             rec["ok"] = True
             return rec
+        media = flow.get("route") in ("image", "text")
         bad = [c for c in feats.columns if c != target and not pd.api.types.is_numeric_dtype(feats[c])]
-        if bad:
+        if bad and not media:
             log.append({"step": "pipeline fit", "error": f"non-numeric feature columns {bad[:10]}"})
             return rec
         r = subprocess.run([py, str(HERE / "train.py"), "--flow", a.flow, "--smoke", "--model", "dummy", "--features", str(t / "features.parquet"), "--project", str(project)],
@@ -97,7 +98,7 @@ def run(a) -> dict:
         if r.returncode:
             return rec
         import joblib
-        X, y = train.load_xy(t / "features.parquet", target)
+        X, y = train.load_xy(t / "features.parquet", target, numeric=not media)
         m = train.make_model("dummy", brief["task_type"], {}, 0)
         m.fit(X, y)
         joblib.dump({"model": m, "features": list(X.columns), "target": target, "task_type": brief["task_type"]}, t / "model.joblib")

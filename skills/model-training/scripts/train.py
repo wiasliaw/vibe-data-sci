@@ -146,14 +146,14 @@ def progress(project: Path, line: str) -> None:
     p.write_text(head + f"- {stamp} {line}\n" + (old if old.startswith("- ") else ""), encoding="utf-8")
 
 
-def load_xy(path: Path, target: str):
+def load_xy(path: Path, target: str, numeric: bool = True):
     import pandas as pd
     df = pd.read_parquet(path)
     if target not in df.columns:
         raise Refused(f"target {target!r} is not in {path}")
     X, y = df.drop(columns=[target]), df[target]
     bad = [c for c in X.columns if not (pd.api.types.is_numeric_dtype(X[c]) or pd.api.types.is_bool_dtype(X[c]))]
-    if bad:
+    if bad and numeric:
         raise Refused(f"non-numeric feature columns {bad[:10]}; encode them in src/pipeline.py")
     return X, y
 
@@ -223,7 +223,8 @@ def run(a) -> dict:
     feats = feats if feats.is_absolute() else project / feats
     if "holdout" in str(feats).lower():
         raise Refused("training never reads the holdout set")
-    X, y = load_xy(feats, brief["target"])
+    # The dummy baseline ignores the features, so image paths and texts are fine for it.
+    X, y = load_xy(feats, brief["target"], numeric=(a.model or "dummy") != "dummy")
     params = json.loads(a.params) if a.params else {}
     if a.smoke:
         n = min(len(X), 400)

@@ -6,7 +6,7 @@ logs/holdout_access.jsonl already has a record for the flow (any status: the
 test set is used once, SPEC 5); the smoke test record is missing, failed, or
 older than src/; the best round has no checkpoint.
 
-How the model is applied without running agent code outside the sandbox
+How the model is applied without letting agent code see the test target
 (MANIFEST: it executes no code passed in by the agent):
   - it takes no code, command or path to run from its arguments;
   - it runs the project's fixed entry point src/predict.py inside an OS sandbox
@@ -24,7 +24,7 @@ Writes: one line in logs/holdout_access.jsonl (started, then ok or failed) and
 reports/<flow>/test_metrics.json (the name avoids "holdout" so a delivery
 notebook can read it and still pass the static holdout check). Prints the metrics as JSON.
 Usage: evaluate_holdout.py --flow ID [--project DIR]
-Run unsandboxed through its excludedCommands entry, with the project interpreter.
+Run it with the project interpreter.
 """
 from __future__ import annotations
 

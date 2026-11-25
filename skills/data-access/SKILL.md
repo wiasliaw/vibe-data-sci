@@ -7,7 +7,7 @@ description: Get data into a vibe-data-sci project as an immutable Parquet snaps
 
 每個來源都產生同樣的輸出：`data/raw/<名稱>.parquet` 加上 `data/raw/<名稱>.source.json`（來源位置、查詢語法、取數時間、筆數、欄位、sha256、抽樣方式）。兩個檔案都是唯讀。理由：分析與訓練只讀快照，資料庫內容會變，快照才可重現（DECISIONS 13）。
 
-腳本一律用 `project_profile.md` 記錄的專案直譯器執行，下文寫成 `<py>`，路徑寫成 `${CLAUDE_PLUGIN_ROOT}`。指令要單獨一條，不要加 `cd`、管線或 `&&`，因為只有完全符合 `excludedCommands` 的指令才在沙盒外執行；在沙盒內 `snapshot.py` 寫不進 `data/raw/`，會出現 `PermissionError`。
+腳本一律用 `project_profile.md` 記錄的專案直譯器執行，下文寫成 `<py>`，路徑寫成 `${CLAUDE_PLUGIN_ROOT}`。
 
 ## 步驟
 

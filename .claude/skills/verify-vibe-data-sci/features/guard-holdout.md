@@ -23,5 +23,5 @@ The user never calls the guard. It fires when the agent tries to look at the tes
 ## Gotchas
 
 - APFS is case- and normalization-insensitive. `data/HOLDOUT/...` is the same file. The suite covers case and NFD spellings; the formal check covers all spellings up to its bound.
-- A Python script that opens the file itself is invisible to the hook. Only the sandbox stops it.
+- A Python script that opens the file itself is invisible to the hook, and with the Claude Code sandbox off nothing stops it (DECISIONS 106).
 - `Grep` and `Glob` do not exist as tools on macOS by default (DECISIONS 47); the suite still covers them.

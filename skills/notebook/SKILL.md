@@ -21,6 +21,6 @@ description: Write and run Jupyter notebooks for a vibe-data-sci project - edit 
 
 它把 `.py` 轉成 `.ipynb`，在全新的直譯器中從第一個儲存格依序執行，保存輸出，並寫 `logs/notebook_<名稱>.json`。失敗時回報第幾個儲存格、前幾行、錯誤名稱與訊息。修改 `.py` 後再執行，直到成功。
 
-執行引擎是 IPython 的 `InteractiveShell`，不是 Jupyter 核心，因為沙盒禁止核心需要的本機埠與 Unix socket。magic 指令、`display()`、表格與 matplotlib 圖都可以用；需要 Jupyter 核心才有的功能（互動元件）不支援。
+執行引擎是 IPython 的 `InteractiveShell`，不是 Jupyter 核心。理由：Claude Code 沙盒開啟時禁止核心需要的本機埠與 Unix socket（DECISIONS 89、108）。magic 指令、`display()`、表格與 matplotlib 圖都可以用；需要 Jupyter 核心才有的功能（互動元件）不支援。
 
 交付前一定要從頭執行一次，因為殘留的核心狀態會讓 notebook 看起來能跑、實際上不能重現。

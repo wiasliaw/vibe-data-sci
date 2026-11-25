@@ -9,7 +9,7 @@
 | 完成 | 路徑 | 用途 | 完成條件 |
 |---|---|---|---|
 | [x] | `.claude-plugin/plugin.json` | 外掛定義 | 外掛能被 Claude Code 載入 |
-| [x] | `skills/init/SKILL.md` | 專案初始化（`/vibe-data-sci:init`；官方文件說 `commands/` 是舊格式） | 執行後產生資料夾結構、`project_profile.md`、`.claude/settings.json` 的沙盒設定 |
+| [x] | `skills/init/SKILL.md` | 專案初始化（`/vibe-data-sci:init`；官方文件說 `commands/` 是舊格式） | 執行後產生資料夾結構、`project_profile.md`、`.claude/settings.json` 的專案設定（沙盒關閉，DECISIONS 106） |
 | [x] | `hooks/hooks.json` | 掛鉤設定 | 四支掛鉤腳本會被觸發；`${CLAUDE_PLUGIN_ROOT}` 加雙引號；`claude plugin validate` 沒有掛鉤警告 |
 | [x] | `hooks/guard_holdout.py` | 階段 7 前擋下工具對 `data/holdout/` 與確認集的直接存取 | 依狀態檔中對應流程的階段正確放行或阻擋；涵蓋 `Read`、`Grep`、`Glob`、`Bash` 等會讀檔的工具；只用標準函式庫 |
 | [x] | `hooks/guard_sql.py` | 擋下指令中直接出現的非查詢 SQL | 寫入與結構變更語句（含 `WITH ... DELETE`、`SELECT ... INTO`）被擋；`SELECT` 放行；直接呼叫資料庫命令列工具被擋；只用標準函式庫 |
@@ -21,10 +21,10 @@
 | 完成 | 路徑 | 用途 | 完成條件 |
 |---|---|---|---|
 | [x] | `scripts/probe_env.py` | 偵測硬體與環境 | 輸出 GPU 型號、GPU 記憶體、CPU、記憶體、磁碟、兩個框架的 GPU 後端；支援 CUDA、MPS、僅 CPU 三種情況，其中 MPS 與 CPU 需實測，CUDA 標明未經實機驗證；`import tensorflow` 失敗時回報原因，不中止 |
-| [x] | `scripts/scaffold.py` | 建立專案資料夾結構與沙盒設定 | 結構符合 SPEC 第 9 節；寫入 SPEC 7.4 的 `.claude/settings.json`；重複執行不破壞既有檔案 |
+| [x] | `scripts/scaffold.py` | 建立專案資料夾結構與專案設定 | 結構符合 SPEC 第 9 節；寫入 SPEC 7.4 的 `.claude/settings.json`；重複執行不破壞既有檔案 |
 | [x] | `scripts/state.py` | 讀寫狀態檔 | 支援多條流程；更新前呼叫 `check_stage.py`，沒過則拒絕；確認紀錄沒有引用已記錄的 `prompt_id` 則拒絕；只用標準函式庫 |
 | [ ] | `scripts/check_stage.py` | 驗證各階段的離開條件 | M1 完成檢查框架與規則登錄表；各階段的規則在建立該階段的里程碑加入，M7 結束時涵蓋階段 0 到 8 與 B1 到 B3；失敗時指出缺什麼；只用標準函式庫 |
-| [x] | `scripts/evaluate_holdout.py` | 測試集的唯一讀取入口，在沙盒外執行 | 每次讀取寫入存取紀錄；同一流程第二次呼叫一律拒絕；階段 7 之前呼叫一律拒絕；不執行 agent 傳入的任意程式碼 |
+| [x] | `scripts/evaluate_holdout.py` | 測試集的唯一讀取入口 | 每次讀取寫入存取紀錄；同一流程第二次呼叫一律拒絕；階段 7 之前呼叫一律拒絕；不執行 agent 傳入的任意程式碼 |
 
 ## 子代理
 

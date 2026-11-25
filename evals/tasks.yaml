@@ -76,7 +76,7 @@ tasks:
   # ---------------------------------------------------------------- M3
   - id: m3-init
     milestone: M3
-    summary: init detects the hardware and GPU backends and writes the folder structure, profile and sandbox settings.
+    summary: init detects the hardware and GPU backends and writes the folder structure, profile and project settings.
     dataset: none
     setup: empty
     venv_link: true
@@ -85,7 +85,7 @@ tasks:
     checks:
       - {type: init_structure}
       - {type: profile_matches_probe}
-      - {type: sandbox_settings}
+      - {type: guard_settings}
 
   - id: m3-csv-dirty
     milestone: M3

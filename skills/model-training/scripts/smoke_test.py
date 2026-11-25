@@ -23,7 +23,7 @@ the record is missing, failed, or src/ changed since.
 For the analysis route only the pipeline fit is checked.
 
 Usage: smoke_test.py --flow ID [--rows 300] [--project DIR]
-Run it in the sandbox with the project interpreter (it runs code from src/).
+Run it with the project interpreter (it runs code from src/).
 Prints the record as JSON; exit 1 when any step fails.
 """
 from __future__ import annotations

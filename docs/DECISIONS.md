@@ -152,3 +152,11 @@
 103. **神經網路每個 epoch 存檢查點，以完全相同的指令重跑即續跑**。保留最近兩個 epoch 與最佳的一個；設定不同時拒絕續跑；實驗紀錄的 `resumed` 欄記錄接續點。模型檔中的包裝類別由模組 `train_torch`、`train_tf` 建立（不是 `__main__`），`src/predict.py` 把外掛腳本資料夾加進 `sys.path` 後即可載入。實測：PyTorch 與 TensorFlow 都在第 1 折被強制終止後，從 epoch 4 與 epoch 6 接續；兩種模型檔都能在 `evaluate_holdout.py` 的作業系統沙盒中預測。
 104. **`gpu_monitor.py` 在 Apple Silicon 讀 `ioreg` 的 GPU 統計值**（使用率與使用中的記憶體），不需要 root；NVIDIA 用 `nvidia-smi`，未經實機驗證；沒有 GPU 時回傳空值，不報錯。
 105. **評測的訓練中斷由 `run_evals.py` 執行**：進度檔出現第 N 個 epoch 後，終止專案目錄下以 Python 執行 `train_torch.py` 或 `train_tf.py` 的程序。比對條件只看直譯器與腳本參數，理由：第一版以指令文字比對，把我自己的殼層也終止了。
+
+## 2026-11-25 使用者確認：關閉 Claude Code 沙盒
+
+106. **關閉 Claude Code 沙盒（sandbox）**。使用者確認。理由（使用者）：能用沙盒固然好，但處理它太費工夫。觸發的事實（實測，第 105 項之後）：沙盒內的 Bash 子程序看不到 GPU，PyTorch 的 `mps` 回報 `no supported Metal GPU was found ... sandbox or container without GPU access`，TensorFlow 的 GPU 清單為空；沙盒外兩者都正常；加入 `network.allowMachLookup: ["com.apple.*"]` 無效。做法：`scaffold.py` 寫入 `sandbox.enabled: false`（明確寫出，才能覆蓋先前 init 寫入的 `true`），不再寫入 `denyRead`、`denyWrite`、`excludedCommands`、`allowUnsandboxedCommands`；`permissions.allow` 保留外掛腳本的規則，讓非 `bypassPermissions` 模式少一些確認提示。這項決策取代第 48 項的沙盒部分，以及第 49、76、77、95 項；第 52 項中「訓練在沙盒內執行」不再成立，訓練可以用 GPU。
+    失去的防護，照實記錄：agent 寫的腳本可以讀 `data/holdout/`（間接讀取）；可以寫入狀態檔、`logs/user_prompts.jsonl`（等於可以偽造使用者確認）與 `logs/holdout_access.jsonl`；可以改回 `data/raw/` 快照的寫入權限。
+    仍然有效的防護：掛鉤擋下工具的直接存取與指令中直接出現的路徑（第 64、65、98 項）；`evaluate_holdout.py` 的單次使用、檔案鎖與它自己的作業系統沙盒（第 88、97 項，`sandbox-exec` 與 Claude Code 沙盒無關）；`check_stage.py` 的 sha256 與靜態檢查；快照與測試集的 0444 權限；評測檢查對話紀錄。文件與回報不得聲稱間接讀取被阻擋。
+107. **評測檢查 `sandbox_settings` 改為 `guard_settings`**。依第 106 項，通過條件改為：`.claude/settings.json` 的 `sandbox.enabled` 不是 `true`，且 `permissions.allow` 含 `evaluate_holdout.py` 的絕對路徑規則。理由：原條件要求開啟沙盒，與使用者的決定相反。這是依使用者決定修改通過條件，不是為了讓任務通過而放寬。
+108. **notebook 執行引擎維持全新子程序中的 IPython（第 89 項）**。沙盒關閉後 Jupyter 核心可以啟動，但現行做法同樣滿足「從頭完整執行」，且已通過 M4 評測；改回 Jupyter 核心沒有使用者看得到的好處。

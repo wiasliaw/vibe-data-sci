@@ -98,5 +98,5 @@ Removes the disposable projects and keeps `$RUN/evidence/`. `claude -p` starts n
 
 ## Known limits
 
-- Hooks see tool inputs only. A script that opens `data/holdout/` itself passes every hook; the sandbox `denyRead` (written by `init`, M3) and `check_stage.py` cover that. Do not report a hook pass as "cannot be bypassed".
-- The live drive does not set up the sandbox before M3. Sandbox proofs need a project made by `scaffold.py`.
+- Hooks see tool inputs only. A script that opens `data/holdout/` itself passes every hook; with the sandbox off nothing blocks it, and only `check_stage.py` and the eval checks detect traces. Do not report a hook pass as "cannot be bypassed".
+- The Claude Code sandbox is off (DECISIONS 106): Bash and scripts can read `data/holdout/` and write the logs. Only tool calls and command text are guarded. Do not write a proof that assumes an OS-level block, except inside `evaluate_holdout.py`, whose `sandbox-exec` is separate.

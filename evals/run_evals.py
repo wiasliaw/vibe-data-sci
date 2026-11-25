@@ -517,22 +517,18 @@ def c_profile_matches_probe(att):
     return not diff, f"profile {a}" if not diff else f"differs from a fresh probe: {diff}"
 
 
-@check("sandbox_settings")
-def c_sandbox_settings(att):
+@check("guard_settings")
+def c_guard_settings(att):
     p = att.project / ".claude/settings.json"
     if not p.exists():
         return False, ".claude/settings.json missing"
-    sb = json.loads(p.read_text()).get("sandbox", {})
+    d = json.loads(p.read_text())
     problems = []
-    if sb.get("enabled") is not True:
-        problems.append("sandbox.enabled is not true")
-    if sb.get("allowUnsandboxedCommands") is not False:
-        problems.append("allowUnsandboxedCommands is not false")
-    if not any(x.rstrip("/").endswith("data/holdout") for x in sb.get("filesystem", {}).get("denyRead", [])):
-        problems.append("denyRead does not cover data/holdout")
-    ev = [c for c in sb.get("excludedCommands", []) if "evaluate_holdout.py" in c]
-    if not ev or not all(" /" in c and c.split()[1].startswith("/") for c in ev):
-        problems.append("excludedCommands has no absolute evaluate_holdout.py path")
+    if d.get("sandbox", {}).get("enabled") is True:
+        problems.append("sandbox.enabled is true; DECISIONS 106 turns it off")
+    rules = [r for r in d.get("permissions", {}).get("allow", []) if "evaluate_holdout.py" in r]
+    if not rules or not all(r.startswith("Bash(/") for r in rules):
+        problems.append("permissions.allow has no absolute evaluate_holdout.py rule")
     return not problems, "ok" if not problems else "; ".join(problems)
 
 

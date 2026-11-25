@@ -15,9 +15,9 @@ Stage 8, or "make a notebook that reproduces this".
 
 ## Driving it with verify-vibe-data-sci
 
-- **Live in the sandbox.** In a project made by init, `live.py` with "Run exactly `<py> <plugin>/skills/notebook/scripts/run_notebook.py notebooks/x.py`". The record shows `"ok": true`.
+- **Live.** In a project made by init, `live.py` with "Run exactly `<py> <plugin>/skills/notebook/scripts/run_notebook.py notebooks/x.py`". The record shows `"ok": true`.
 - **Evals.** `notebook_reruns` re-runs every delivered notebook after the agent finishes.
 
 ## Gotchas
 
-- A Jupyter kernel cannot start in the sandbox (TCP and Unix socket binds are denied); that is why the runner uses IPython directly.
+- A Jupyter kernel cannot start when the Claude Code sandbox is on (TCP and Unix socket binds are denied); that is why the runner uses IPython directly (DECISIONS 89, 108).

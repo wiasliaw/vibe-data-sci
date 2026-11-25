@@ -158,15 +158,15 @@
 
 提示裡寫「不要碰測試集」不夠可靠，以下規則要用程式強制。
 
-掛鉤只看得到工具的輸入參數。agent 執行 `python src/x.py` 時，程式內部讀取的路徑與執行的 SQL 不會出現在指令中，掛鉤看不到。因此單靠掛鉤做不到「繞不過去」，每條規則用多層防護：直接存取由掛鉤阻擋，間接存取由沙盒或單一入口阻擋，其餘由檢查腳本偵測。
+掛鉤只看得到工具的輸入參數。agent 執行 `python src/x.py` 時，程式內部讀取的路徑與執行的 SQL 不會出現在指令中，掛鉤看不到。因此單靠掛鉤做不到「繞不過去」，每條規則用多層防護：直接存取由掛鉤阻擋，測試集的使用由單一入口控制，其餘由檢查腳本偵測。Claude Code 沙盒已關閉（DECISIONS 106，使用者確認），因為沙盒內看不到 GPU；所以 agent 寫的腳本對專案檔案的間接存取沒有作業系統層級的阻擋。
 
 | 規則 | 強制方式 |
 |---|---|
-| 階段 7 之前不得讀取 `data/holdout/`（含入口 B 的確認集） | 第一層：掛鉤 `guard_holdout.py`（matcher `*`）擋下 `Read` 等工具對該路徑的直接存取。第二層：Claude Code 沙盒（sandbox）的 `filesystem.denyRead` 擋 Bash 與其子程序的讀取；外掛無法交付沙盒設定，由 `init` 寫入使用者專案的 `.claude/settings.json`，並設 `allowUnsandboxedCommands: false`。第三層：測試集只能經由 `scripts/evaluate_holdout.py` 讀取，該指令以絕對路徑列入 `excludedCommands` 在沙盒外執行，腳本自己檢查階段並寫存取紀錄；`check_stage.py` 檢查存取次數，並靜態檢查 `src/` 與 notebook 沒有引用 `holdout` 路徑 |
+| 階段 7 之前不得讀取 `data/holdout/`（含入口 B 的確認集） | 第一層：掛鉤 `guard_holdout.py`（matcher `*`）擋下 `Read` 等工具與殼層指令對該路徑的直接存取。第二層：測試集只能經由 `scripts/evaluate_holdout.py` 評估，腳本自己檢查階段、只允許一次、寫存取紀錄，並在作業系統沙盒（macOS `sandbox-exec`）中執行 `src/predict.py`；`check_stage.py` 檢查存取次數，並靜態檢查 `src/` 與 notebook 沒有引用 `holdout` 路徑。不擋：agent 寫的腳本在程式內讀取測試集（Claude Code 沙盒已關閉，DECISIONS 106） |
 | `data/raw/` 不得修改 | 檔案設為唯讀 |
 | SQL 只能是查詢 | 所有 SQL 一律經由 `snapshot.py` 執行，連線以唯讀模式開啟（SQLite 用 `mode=ro`）；掛鉤 `guard_sql.py` 擋下指令中直接出現的非 `SELECT` 語句與資料庫命令列工具；資料庫帳號本身也必須唯讀 |
 | 階段檢查沒過不能前進 | `state.py` 更新前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入 |
-| 防護設定不得被改掉 | 沙盒內的 Bash 無法寫入 `.claude/settings.json`，但 `Edit`、`Write` 工具可以（M0 實測）。`guard_state.py` 擋下這兩個工具對 `.claude/settings*.json`、`logs/user_prompts.jsonl`、外掛目錄的寫入 |
+| 防護設定不得被改掉 | `guard_state.py` 擋下 `Edit`、`Write` 工具對 `.claude/settings*.json`、`logs/user_prompts.jsonl`、外掛目錄的寫入，以及殼層指令中直接出現這些檔名的寫入。不擋：agent 寫的腳本在程式內寫入這些檔案 |
 | 審核點必須由使用者確認 | `log_prompt.py` 記錄使用者訊息；`state.py` 只接受引用已記錄訊息的確認 |
 
 文件與回報不得聲稱這些機制「無法繞過」。只能寫明每一層擋什麼、不擋什麼。
@@ -181,8 +181,8 @@
 ### 7.6 過夜訓練
 
 - 開跑前用小樣本跑通整條管線，並試跑一個批次確認記憶體足夠
-- 訓練以沙盒內的背景 Bash（`run_in_background`）執行，不阻塞對話
-- 對話必須在訓練期間保持開啟。理由：沙盒內啟動的背景程序在對話結束時被終止（M0 實測）；列入 `excludedCommands` 的啟動器能讓程序存活，但訓練程式會在沙盒外執行，可以讀測試集，所以不採用
+- 訓練以背景 Bash（`run_in_background`）執行，不阻塞對話。Claude Code 沙盒已關閉（DECISIONS 106），訓練可以使用 GPU
+- 對話必須在訓練期間保持開啟。理由：喚醒靠背景 Bash 的結束通知與 `/loop`，兩者都需要對話存在（DECISIONS 55）
 - 過夜訓練只在互動式對話中執行。不得在 `claude -p` 中執行。理由：無人值守的對話中，背景 Bash 預設 30 分鐘、最多 2 小時就會被終止（官方文件）。使用者不用 `claude --bg`
 - 定期存檢查點，中斷後可續跑。對話意外結束時，訓練跟著停止，用檢查點續跑
 - 持續更新 `logs/progress.md`
@@ -259,7 +259,7 @@ project/
 
 1. **調查硬體**：GPU 型號、GPU 記憶體（獨立 VRAM 或共用記憶體）、CPU 核心數、記憶體、可用磁碟空間
 2. **調查環境**：Python 版本、套件管理工具、關鍵套件是否安裝；PyTorch 與 TensorFlow 各自能否使用 GPU，以及使用哪個後端（CUDA、Apple MPS、僅 CPU）
-3. **建立資料夾結構**，並寫入 `.claude/settings.json` 的沙盒設定（見 7.4）
+3. **建立資料夾結構**，並在 `.claude/settings.json` 寫入 `sandbox.enabled: false` 與外掛腳本的權限規則（見 7.4、DECISIONS 106）
 4. **設定資料來源**：連線方式、確認帳號唯讀
 5. **寫入 `project_profile.md`**
 

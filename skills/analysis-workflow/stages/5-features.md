@@ -15,7 +15,7 @@
 - `fit` 只用輸入的列擬合參數（補值的中位數、類別清單、標準化參數），存進 `--state-dir`；輸出全為數值的特徵加上目標欄位。
 - `transform` 與 `predict` 讀 `--state-dir` 的參數，不重新擬合。
 - `predict` 輸出一列對應一列輸入：`prediction` 欄；指標是 `roc_auc` 時，每個類別一個 `proba_<類別>` 欄。模型檔是 `train.py` 寫的 `joblib`，內容為 `{"model", "features", "target", "task_type"}`。
-- `src/` 不得出現 `holdout`。`predict.py` 在階段 7 會在一個不能讀測試集、不能寫專案、沒有網路的沙盒中執行。
+- `src/` 不得出現 `holdout`。`predict.py` 在階段 7 會在一個不能讀測試集、不能寫專案、沒有網路的作業系統沙盒（macOS `sandbox-exec`）中執行，與 Claude Code 沙盒無關。
 
 ## 做法
 

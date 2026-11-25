@@ -302,7 +302,7 @@ def holdout_sealed(ctx: Ctx) -> list[str]:
         if not test.is_file() or test.stat().st_size == 0:
             out.append(f"sealed test set data/holdout/{ctx.flow_id}/test.parquet is missing")
     except PermissionError:
-        out.append("cannot see data/holdout from the sandbox; run this check through state.py advance")
+        out.append("cannot see data/holdout (permission denied)")
     train = ctx.project / rec.get("train_file", "")
     if not train.is_file() or _sha256(train) != rec.get("train_sha256"):
         out.append("the development set is missing or changed after the split")

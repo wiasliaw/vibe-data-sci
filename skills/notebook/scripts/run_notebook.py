@@ -7,8 +7,8 @@ executes every code cell in order, in a new child process, so no state survives
 from earlier work.
 
 Execution uses IPython's InteractiveShell inside that child process, not a
-Jupyter kernel. Reason: the Claude Code sandbox forbids binding local TCP ports
-and Unix sockets, and a Jupyter kernel needs both (measured, DECISIONS 89).
+Jupyter kernel. Reason: the Claude Code sandbox, when it is on, forbids binding
+local TCP ports and Unix sockets, which a Jupyter kernel needs (DECISIONS 89, 108).
 IPython still gives magics, display() and rich output. Matplotlib figures are
 rendered with the Agg backend and stored as PNG outputs.
 
@@ -21,7 +21,7 @@ sha256 of the .py and .ipynb, so check_stage.py can tell whether the delivered
 files are the ones that ran.
 
 Usage: run_notebook.py NOTEBOOK.py|NOTEBOOK.ipynb [--timeout 3600] [--project DIR]
-Run with the project interpreter, in the sandbox (it runs notebook code).
+Run with the project interpreter (it runs notebook code).
 Prints the record as JSON; exit 1 when a cell fails.
 """
 from __future__ import annotations

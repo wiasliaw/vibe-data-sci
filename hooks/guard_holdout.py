@@ -2,8 +2,8 @@
 """PreToolUse hook: block direct tool access to data/holdout/.
 
 Layer 1 of the holdout rule (SPEC 7.4). The hook sees only tool inputs, so it
-cannot see paths that a script opens on its own; the sandbox denyRead and
-check_stage.py cover that. The only allowed reference is a lone invocation of
+cannot see paths that a script opens on its own. With the Claude Code sandbox
+off (DECISIONS 106), only evaluate_holdout.py and check_stage.py limit that. The only allowed reference is a lone invocation of
 the plugin's scripts/evaluate_holdout.py for a flow in stage 7.
 
 Exit 0 allows, exit 2 blocks (stderr is the reason shown to Claude).
@@ -62,7 +62,7 @@ ACCESS_LOG_NAME = re.compile(r"logs/holdout_access\.jsonl", re.IGNORECASE)
 def check_shell(cmd: str, project: Path) -> None:
     text = unicodedata.normalize("NFC", cmd)
     # The access log is not the test set; reading it is how reviewers check the single use.
-    # Writes to it are blocked by guard_state.py and the sandbox.
+    # Direct writes to it are blocked by guard_state.py.
     if not HOLDOUT_WORD.search(ACCESS_LOG_NAME.sub("", text)):
         return
     flow_id = evaluate_invocation(cmd, project)

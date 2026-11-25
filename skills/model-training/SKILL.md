@@ -30,4 +30,4 @@ description: Train and compare models for a vibe-data-sci flow in stage 6 - base
 - 長時間訓練用背景 Bash（`run_in_background: true`）執行，不阻塞對話。訓練期間用 `/loop` 定期讀 `logs/progress.md`，判斷繼續、提前停止或處理錯誤；背景程序結束時的通知也會喚醒你。
 - 檢查點：`train.py` 每完成一折存一次（`checkpoints/<流程>/round_<N>/fold_<k>.json`）；`train_torch.py` 與 `train_tf.py` 每個 epoch 存一次。中斷後用完全相同的參數重跑同一輪，已完成的部分會跳過。
 - GPU 使用量：`gpu_monitor.py --once` 寫一行到進度檔；神經網路訓練每個 epoch 自動寫。
-- 對話必須在訓練期間保持開啟：沙盒內的背景程序在對話結束時會被終止（DECISIONS 52）。不得在 `claude -p` 中執行過夜訓練（DECISIONS 55）。
+- 對話必須在訓練期間保持開啟：喚醒靠背景 Bash 的結束通知與 `/loop`，兩者都需要對話存在。不得在 `claude -p` 中執行過夜訓練（DECISIONS 55）。

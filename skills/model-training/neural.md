@@ -50,4 +50,4 @@ sys.path.insert(0, "${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts")
 m = joblib.load(args.model)
 ```
 
-預測時在 CPU 上執行，因為 `evaluate_holdout.py` 的沙盒不保證能用 GPU。
+預測時在 CPU 上執行，因為 `evaluate_holdout.py` 執行 `src/predict.py` 用的作業系統沙盒看不到 GPU。

@@ -17,7 +17,7 @@ flow (the split happens once); the profile found duplicate rows and neither
 --dedupe nor --keep-duplicates was given (duplicates across the split are a
 leak, so the choice must be explicit).
 
-Run unsandboxed through its excludedCommands entry, with the project interpreter.
+Run it with the project interpreter.
 Usage:
   split.py --flow ID --snapshot data/raw/NAME.parquet [--method random|stratified|group]
            [--group-col COL] [--test-frac 0.2] [--seed 0] [--dedupe | --keep-duplicates]

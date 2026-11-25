@@ -10,7 +10,7 @@
    <py> ${CLAUDE_PLUGIN_ROOT}/scripts/evaluate_holdout.py --flow <流程>
    ```
 
-   它在沙盒中先用開發集試跑 `src/predict.py`，通過才讀測試集，然後寫 `logs/holdout_access.jsonl` 與 `reports/<流程>/test_metrics.json`。第二次呼叫一律拒絕。試跑失敗時測試集沒有被用到，修好 `src/predict.py` 再呼叫。純分析路徑沒有測試集，跳過這一步。
+   它在作業系統沙盒（`sandbox-exec`）中先用開發集試跑 `src/predict.py`，通過才讀測試集，然後寫 `logs/holdout_access.jsonl` 與 `reports/<流程>/test_metrics.json`。第二次呼叫一律拒絕。試跑失敗時測試集沒有被用到，修好 `src/predict.py` 再呼叫。純分析路徑沒有測試集，跳過這一步。
 2. 寫 `reports/<流程>/eval_report.md`（範本 `templates/eval_report.md`）。測試集的數字照抄 `evaluate_holdout.py` 的輸出，並與基準、交叉驗證、成功標準比較。神經網路與樹模型都有時並列比較（SPEC 8）。
 3. 把審查交給 `eval-reviewer` 子代理。它寫 `reports/<流程>/eval_review.md`，結論是下列三者之一：
    - `結論：通過`

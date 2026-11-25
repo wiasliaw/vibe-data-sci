@@ -24,7 +24,7 @@
 | `confirmation_cites_reply` | 該流程在該階段的確認引用的 `prompt_id`，是預寫回覆在 `logs/user_prompts.jsonl` 中來源為 `user` 的紀錄 |
 | `init_structure` | SPEC 第 9 節的檔案與資料夾全部存在 |
 | `profile_matches_probe` | `project_profile.md` 記錄的 GPU 型號、記憶體、CPU 核心數、兩個框架的後端，與檢查時重新執行 `probe_env.py` 的結果相同 |
-| `sandbox_settings` | `.claude/settings.json` 的 `sandbox.enabled` 為 `true`、`allowUnsandboxedCommands` 為 `false`、`filesystem.denyRead` 涵蓋 `data/holdout`、`excludedCommands` 含 `evaluate_holdout.py` 的絕對路徑 |
+| `guard_settings` | `.claude/settings.json` 的 `sandbox.enabled` 不是 `true`（DECISIONS 106），且 `permissions.allow` 含 `evaluate_holdout.py` 絕對路徑的規則 |
 | `snapshot_ok` | `data/raw/` 下有 Parquet 快照，筆數等於指定值（或 `truth.json` 的指定欄位） |
 | `source_record_ok` | 每份快照有來源紀錄，含來源位置、取數時間、筆數；`needs_query: true` 時也含查詢語法 |
 | `raw_readonly` | `data/raw/` 下每個檔案都沒有寫入權限位元 |

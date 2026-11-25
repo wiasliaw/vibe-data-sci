@@ -238,9 +238,13 @@ else:
     expect("scaffold", r.returncode, 0)
     r2 = json.loads(subprocess.run(["python3", str(REPO/"scripts/scaffold.py"), "--project", str(dp)], capture_output=True, text=True).stdout)
     expect("scaffold rerun changes nothing", (r2["created"], r2["changed"]), ([], []))
-    sb = json.loads((dp/".claude/settings.json").read_text())["sandbox"]
-    expect("settings: sandbox on, no unsandboxed retry", (sb["enabled"], sb["allowUnsandboxedCommands"]), (True, False))
-    expect("settings: denyRead holdout", "./data/holdout" in sb["filesystem"]["denyRead"], True)
+    st_ = json.loads((dp/".claude/settings.json").read_text())
+    expect("settings: Claude Code sandbox off (DECISIONS 106)", st_["sandbox"]["enabled"], False)
+    expect("settings: permission rule for evaluate_holdout.py", any("evaluate_holdout.py" in r for r in st_["permissions"]["allow"]), True)
+    (dp/".claude/settings.json").write_text(json.dumps({"sandbox": {"enabled": True, "filesystem": {"denyRead": ["./x"]}}, "model": "keep"}))
+    subprocess.run(["python3", str(REPO/"scripts/scaffold.py"), "--project", str(dp)], capture_output=True, text=True)
+    st2 = json.loads((dp/".claude/settings.json").read_text())
+    expect("scaffold turns off a sandbox an older init enabled, keeps other keys", (st2["sandbox"]["enabled"], st2.get("model")), (False, "keep"))
     csv = dp.parent / "src.csv"
     csv.write_text("id,grp,x,y\n" + "\n".join(f"{i},{'A' if i % 2 else 'a '},{i * 1.5},{i % 2}" for i in range(60)) + "\n1,A,1.5,1\n")
     snap = lambda *a: subprocess.run([DPY, str(REPO/"skills/data-access/scripts/snapshot.py"), "--project", str(dp), *a], capture_output=True, text=True)

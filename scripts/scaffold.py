@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Create the vibe-data-sci project structure and the sandbox settings.
+"""Create the vibe-data-sci project structure and the guard settings.
 
 Creates the folders of SPEC section 9, logs/workflow_state.json from the
 template, the empty prompt and holdout-access logs, a .gitignore entry for the
-holdout set, and merges the guard settings into .claude/settings.json.
+holdout set, and merges the settings below into .claude/settings.json.
 
 Idempotent: existing files are never overwritten; settings are merged (arrays
 gain missing entries, other keys are kept). Run it again after the plugin moves
-(an update changes its install path) so the excluded command paths follow.
+(an update changes its install path) so the permission rules follow.
 
-What the settings do (SPEC 7.4, DECISIONS 48-50, 76):
-  sandbox.enabled true, allowUnsandboxedCommands false
-  filesystem.denyRead  ./data/holdout             Bash and its children cannot read the holdout set
-  filesystem.denyWrite ./data/holdout, ./data/raw, the state file, the prompt log, the access log
-  excludedCommands     the plugin's own trusted scripts that must write those paths or reach a database
-  permissions.allow    the same commands, so they do not prompt outside bypassPermissions mode
+Settings (DECISIONS 106, user decision):
+  sandbox.enabled false   the Claude Code sandbox hides the GPU, so it is off; written
+                          explicitly so it also turns off a sandbox an older init enabled
+  permissions.allow       the plugin's own scripts, so they do not prompt outside
+                          bypassPermissions mode
+
+Without the sandbox, scripts the agent writes can read data/holdout/ and write
+the logs; the hooks, evaluate_holdout.py and check_stage.py remain (SPEC 7.4).
 
 Usage: scaffold.py [--project DIR] [--python PY] [--dry-run]
 --python defaults to the interpreter recorded in project_profile.md.
@@ -49,7 +51,6 @@ def trusted_commands(py: str) -> list[str]:
     return [
         f"python3 {root}/scripts/state.py *",
         f"python3 {root}/scripts/scaffold.py *",
-        f"python3 {root}/scripts/check_stage.py *",
         f"{py} {root}/scripts/evaluate_holdout.py *",
         f"{py} {root}/skills/data-access/scripts/snapshot.py *",
         f"{py} {root}/skills/data-access/scripts/estimate_size.py *",
@@ -63,15 +64,7 @@ def trusted_commands(py: str) -> list[str]:
 def guard_settings(py: str) -> dict:
     cmds = trusted_commands(py)
     return {
-        "sandbox": {
-            "enabled": True,
-            "allowUnsandboxedCommands": False,
-            "filesystem": {
-                "denyRead": ["./data/holdout"],
-                "denyWrite": ["./data/holdout", "./data/raw", f"./{state.STATE_REL}", f"./{state.PROMPTS_REL}", f"./{state.ACCESS_REL}"],
-            },
-            "excludedCommands": cmds,
-        },
+        "sandbox": {"enabled": False},
         "permissions": {"allow": [f"Bash({c})" for c in cmds]},
     }
 
@@ -100,7 +93,7 @@ def merge(dst: dict, src: dict, changes: list[str], path: str = "") -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Create the project structure and merge the sandbox settings.")
+    ap = argparse.ArgumentParser(description="Create the project structure and merge the guard settings.")
     ap.add_argument("--project", default=".", help="project root (default: cwd)")
     ap.add_argument("--python", help="project interpreter (default: the one in project_profile.md)")
     ap.add_argument("--dry-run", action="store_true", help="report what would change and write nothing")
@@ -145,8 +138,7 @@ def main() -> int:
         try:
             sp.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
         except PermissionError as e:
-            print(json.dumps({"error": f"cannot write {sp}: {e}. The sandbox protects this file; "
-                              "run this command again so it matches the excludedCommands entry, or apply the changes by hand.",
+            print(json.dumps({"error": f"cannot write {sp}: {e}; apply the changes by hand.",
                               "changes": changes}, ensure_ascii=False))
             return 1
     print(json.dumps({"project": str(project), "python": py, "created": created,

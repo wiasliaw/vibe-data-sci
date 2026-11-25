@@ -22,5 +22,4 @@ The user names a file, a database or a URL and asks for a snapshot or a profile.
 
 ## Gotchas
 
-- In a sandboxed session the command must match the `excludedCommands` entry exactly: `<profile interpreter> <plugin>/skills/data-access/scripts/snapshot.py ...`, no `cd`, pipe or `&&`. Otherwise it runs sandboxed and fails on `data/raw/`.
 - PostgreSQL, MySQL, BigQuery, Snowflake and Redshift paths are not verified against real servers.

@@ -70,7 +70,7 @@ def check_file_tool(tool: str, ti: dict, cwd: str, project: Path, hook_agent_typ
             block(f"{tool} on {raw} is not allowed here; only the {owner} subagent writes this verdict, "
                   "so the review stays independent of the work it reviews")
     if is_settings_file(p):
-        block(f"{tool} on {raw} is not allowed; the sandbox and hook settings are guard settings")
+        block(f"{tool} on {raw} is not allowed; .claude/settings*.json holds the hook and permission settings")
     if state.is_under(p, state.canon(PLUGIN_ROOT)):
         block(f"{tool} on {raw} is not allowed; the plugin directory is read-only during a run")
 

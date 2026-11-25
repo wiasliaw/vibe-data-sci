@@ -34,7 +34,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py show
 1. 開始新任務：`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py new-flow --entry A`，記下回傳的流程編號（`a1`）。
 2. 每個產出用 `state.py add-artifact --flow <流程> --path <檔案>` 登記到目前階段。
 3. 階段做完：`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py advance --flow <流程>`。它先執行 `check_stage.py`，沒通過就列出缺什麼，狀態不變。照清單補齊，不要繞過。理由：檢查擋下的就是會讓結論不成立的漏洞。
-4. 狀態檔不能直接編輯，掛鉤與沙盒都會擋。
+4. 狀態檔不能直接編輯，掛鉤會擋；也不要用腳本改寫它，因為那會讓檢查失去意義。
 
 ## 審核點
 
@@ -57,7 +57,3 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py confirm --flow <流程> --prompt-
 - **同一個錯誤最多重試 3 次**（DECISIONS 43），超過就停下來寫明狀況。訓練失敗時交給 `debugger` 子代理排查。
 - **不得為了通過檢查而降低標準**：不刪檢查、不改門檻、不改寫審查結論。過不了就停下來問使用者。
 - 不得在 `claude -p` 中執行過夜訓練；長時間訓練在互動式對話中以背景 Bash 執行（model-training 技能）。
-
-## 外掛腳本的執行方式
-
-外掛腳本列在沙盒的 `excludedCommands`，只有指令完全符合時才在沙盒外執行：`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py ...`、`<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/split.py ...`、`<py> ${CLAUDE_PLUGIN_ROOT}/scripts/evaluate_holdout.py ...`。不要在前面加 `cd`，不要接管線或 `&&`。出現 `PermissionError` 時，先檢查指令寫法。

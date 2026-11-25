@@ -50,17 +50,18 @@ class KerasTabularModel:
     def _model(self):
         if self._m is None:
             import tensorflow as tf
-            try:
-                tf.config.set_visible_devices([], "GPU")
-            except RuntimeError:
-                pass
-            self._m = tf.keras.models.load_model(self.path, compile=False)
+            with tf.device("/CPU:0"):
+                self._m = tf.keras.models.load_model(self.path, compile=False)
         return self._m
 
     def _forward(self, X):
+        # Always on the CPU: hiding the GPU fails once TensorFlow is initialized, and
+        # tensorflow-metal's graph-mode results were wrong (DECISIONS 111).
         import numpy as np
+        import tensorflow as tf
         x = np.nan_to_num((np.asarray(X, dtype="float32") - self.mean) / self.std)
-        return np.asarray(self._model().predict(x, verbose=0, batch_size=4096), dtype="float64")
+        with tf.device("/CPU:0"):
+            return np.asarray(self._model().predict(x, verbose=0, batch_size=4096), dtype="float64")
 
     def predict_proba(self, X):
         import numpy as np
@@ -201,6 +202,11 @@ def run(a) -> dict:
     y_arr = y.astype(str).to_numpy() if classes else y.to_numpy(dtype="float32")
     n_out = len(classes) if classes else 1
     device = fbs.resolve_device("tensorflow", cfg, project)
+    if device in ("gpu", "metal", "cuda"):
+        chk = fbs.tf_gpu_consistent()
+        if not chk["consistent"]:
+            raise train.Refused(f"device {cfg.get('device')} was asked for, but TensorFlow's GPU results differ from the CPU "
+                                f"(max difference {chk.get('max_abs_diff')}); set device: cpu or auto")
     if cfg.get("mixed_precision") is True or (cfg.get("mixed_precision") == "auto" and device == "cuda"):
         import tensorflow as tf
         tf.keras.mixed_precision.set_global_policy("mixed_float16")
@@ -243,6 +249,7 @@ def run(a) -> dict:
         "cv": {"metric": brief["metric"], "mean": float(np.mean(scores)), "std": float(np.std(scores)), "folds": scores,
                "kind": "GroupKFold" if groups is not None else ("StratifiedKFold" if task in train.CLASSIFICATION else "KFold")},
         "baseline": False, "resumed": resumed, "best_epochs": best_epochs, "final_epochs": final_epochs, "memory_trial": trial,
+        "device_note": None if device != "cpu" or cfg.get("device") == "cpu" else "GPU not used: CPU and GPU results differ (DECISIONS 111)",
         "checkpoint": str((ck / "model.joblib").relative_to(project)), "features": meta["features"],
         "seconds": round(time.time() - t0, 1), "finished_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }

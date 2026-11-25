@@ -161,6 +161,18 @@ try:
             x = tf.ones((64, 64)); float(tf.reduce_sum(tf.matmul(x, x)))
         backend = "cuda" if built_cuda else "metal"
         r.update(available=True, backend=backend, devices=[g.name for g in gpus])
+        import numpy as np
+        x = np.random.default_rng(0).normal(size=(1024, 32)).astype("float32")
+        tf.keras.utils.set_random_seed(0)
+        m = tf.keras.Sequential([tf.keras.Input((32,)), tf.keras.layers.Dense(64, activation="relu"), tf.keras.layers.Dense(4)])
+        m.compile("adam", "mse")
+        with tf.device("/CPU:0"):
+            c = m.predict(x, verbose=0)
+        with tf.device("/GPU:0"):
+            g = m.predict(x, verbose=0)
+        diff = float(np.abs(c - g).max())
+        r["gpu_matches_cpu"] = diff <= 1e-3
+        r["gpu_cpu_max_abs_diff"] = diff
         if backend == "cuda":
             r["verified"] = False
     else:
@@ -261,6 +273,8 @@ def render(profile: dict, template: str) -> str:
         if not f.get("available"):
             return f"- {name}：無法使用（{f.get('error', '未安裝')}）"
         extra = "，未經實機驗證" if f.get("verified") is False else ""
+        if f.get("gpu_matches_cpu") is False:
+            extra += f"；GPU 的計算結果與 CPU 不一致（最大差 {f.get('gpu_cpu_max_abs_diff'):.3g}），訓練改用 CPU"
         return f"- {name} {f.get('version')}：後端 `{f['backend']}`{extra}"
     summary = template
     for k, v in {

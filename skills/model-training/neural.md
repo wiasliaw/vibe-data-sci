@@ -29,6 +29,7 @@
 ## 裝置與混合精度
 
 - `device: auto` 讀 `project_profile.md` 的後端：PyTorch 用 `mps`、`cuda` 或 `cpu`；TensorFlow 用 GPU（`metal` 或 `cuda`）或 CPU。CUDA 路徑有實作，未經實機驗證。
+- TensorFlow 用 GPU 之前，`train_tf.py` 先比較同一個模型在 CPU 與 GPU 上的 `predict()` 結果；不一致就改用 CPU，並在實驗紀錄寫明。理由：tensorflow 2.19.1 加 tensorflow-metal 1.2.0 在圖模式下的結果是錯的（實測最大差約 2.5，DECISIONS 111），在 GPU 上訓練的模型準確率從 0.75 降到 0.51。報告中要標明 TensorFlow 在 CPU 上訓練（SPEC 11）。
 - `mixed_precision: auto` 只在 CUDA 開啟。MPS 上預設關閉，理由是 float16 在 MPS 上的數值穩定性因運算而異；要開時設 `true` 並比較結果。
 - 早停：每折從訓練列中再切 `val_fraction` 當內部驗證集，`patience` 個 epoch 沒有改善就停。
 - 最後用全部開發集重新訓練，epoch 數是各折最佳 epoch 的中位數。

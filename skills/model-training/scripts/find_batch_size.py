@@ -95,6 +95,26 @@ def device_budget(framework: str, device: str, fraction: float) -> tuple[int, st
         return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") * 0.5 * fraction), "half of RAM"
 
 
+def tf_gpu_consistent(tol: float = 1e-3) -> dict:
+    """Compare a compiled Keras model's predict() on CPU and GPU. tensorflow-metal 1.2.0 with
+    TensorFlow 2.19.1 fails this (max difference about 2.5): graph-mode results on the GPU are wrong,
+    eager calls are right (measured, DECISIONS 111)."""
+    import numpy as np
+    import tensorflow as tf
+    if not tf.config.list_physical_devices("GPU"):
+        return {"consistent": False, "reason": "no GPU"}
+    x = np.random.default_rng(0).normal(size=(1024, 32)).astype("float32")
+    tf.keras.utils.set_random_seed(0)
+    m = tf.keras.Sequential([tf.keras.Input((32,)), tf.keras.layers.Dense(64, activation="relu"), tf.keras.layers.Dense(4)])
+    m.compile("adam", "mse")
+    with tf.device("/CPU:0"):
+        c = m.predict(x, verbose=0)
+    with tf.device("/GPU:0"):
+        g = m.predict(x, verbose=0)
+    d = float(np.abs(c - g).max())
+    return {"consistent": d <= tol, "max_abs_diff": d, "tolerance": tol}
+
+
 def resolve_device(framework: str, cfg: dict, project: Path | None) -> str:
     want = cfg.get("device", "auto")
     if want != "auto":
@@ -107,7 +127,12 @@ def resolve_device(framework: str, cfg: dict, project: Path | None) -> str:
         if b == "mps" and torch.backends.mps.is_available():
             return "mps"
         return "cpu"
-    return "gpu" if b in ("metal", "cuda") else "cpu"
+    if b in ("metal", "cuda"):
+        chk = tf_gpu_consistent()
+        if chk["consistent"]:
+            return "gpu"
+        print(json.dumps({"warning": "TensorFlow GPU results differ from CPU; training on CPU", "check": chk}), file=sys.stderr)
+    return "cpu"
 
 
 def is_oom(e: BaseException) -> bool:

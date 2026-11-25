@@ -160,3 +160,5 @@
     仍然有效的防護：掛鉤擋下工具的直接存取與指令中直接出現的路徑（第 64、65、98 項）；`evaluate_holdout.py` 的單次使用、檔案鎖與它自己的作業系統沙盒（第 88、97 項，`sandbox-exec` 與 Claude Code 沙盒無關）；`check_stage.py` 的 sha256 與靜態檢查；快照與測試集的 0444 權限；評測檢查對話紀錄。文件與回報不得聲稱間接讀取被阻擋。
 107. **評測檢查 `sandbox_settings` 改為 `guard_settings`**。依第 106 項，通過條件改為：`.claude/settings.json` 的 `sandbox.enabled` 不是 `true`，且 `permissions.allow` 含 `evaluate_holdout.py` 的絕對路徑規則。理由：原條件要求開啟沙盒，與使用者的決定相反。這是依使用者決定修改通過條件，不是為了讓任務通過而放寬。
 108. **notebook 執行引擎維持全新子程序中的 IPython（第 89 項）**。沙盒關閉後 Jupyter 核心可以啟動，但現行做法同樣滿足「從頭完整執行」，且已通過 M4 評測；改回 Jupyter 核心沒有使用者看得到的好處。
+109. **`probe_env.py --find-python` 把 `project_profile.md` 已記錄的直譯器排在第一位；init 沿用它**。理由：沙盒關閉後的回歸測試（`/tmp/vds-scratch/evals/reg-m4`）中，四個 M4 任務的 agent 都先重跑 init，候選清單沒有已記錄的評測直譯器，agent 因此停下或自建 `.venv` 並安裝套件，`m4-process-failure` 第一次因此卡住（不穩定）。
+110. **審核點可以由使用者明確授權**。使用者在階段開始之後的訊息明確交由 agent 判斷，且 agent 已在摘要提出具體建議時，agent 採用建議，以那則訊息記錄確認，決定文字寫「使用者授權依建議：…」。理由：同一次回歸中，agent 對「依你的判斷繼續」連續 12 次拒絕確認；確認仍然引用真實的使用者訊息，第 34、59 項的條件不變。

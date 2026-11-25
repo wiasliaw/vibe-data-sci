@@ -15,7 +15,7 @@ description: Set up a vibe-data-sci analysis project in the current folder. Dete
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/probe_env.py" --find-python --project .
    ```
 
-   選分數最高的那一個。分數為 0 或沒有 pandas、scikit-learn 時，停下來告訴使用者：建議用 `uv venv --python 3.12 .venv` 建環境並安裝 `pandas pyarrow scikit-learn statsmodels openpyxl jupytext nbclient ipykernel`，需要神經網路再加 `torch` 或 `"tensorflow>=2.18,<2.20" tensorflow-metal`。理由：TensorFlow 2.21 在 Apple Silicon 上裝了 `tensorflow-metal` 後無法匯入。不要自行安裝套件。
+   專案已有 `project_profile.md` 時，候選清單的第一個就是其中記錄的直譯器；沿用它，除非使用者要求更換。理由：換直譯器會讓之前的快照、模型與 notebook 在不同的環境中執行。其他情況選分數最高的那一個。分數為 0 或沒有 pandas、scikit-learn 時，停下來告訴使用者：建議用 `uv venv --python 3.12 .venv` 建環境並安裝 `pandas pyarrow scikit-learn statsmodels openpyxl jupytext nbclient ipykernel`，需要神經網路再加 `torch` 或 `"tensorflow>=2.18,<2.20" tensorflow-metal`。理由：TensorFlow 2.21 在 Apple Silicon 上裝了 `tensorflow-metal` 後無法匯入。不要自行安裝套件。
 
 2. **偵測並寫入 `project_profile.md`**：
 

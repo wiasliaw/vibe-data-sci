@@ -209,6 +209,9 @@ def package_manager(env: dict) -> str:
 
 def find_pythons(project: Path) -> list[str]:
     cands = []
+    recorded = (read_profile(project) or {}).get("python", {}).get("executable")
+    if recorded and Path(recorded).exists():
+        cands.append(recorded)  # the interpreter this project already uses comes first
     for p in (project / ".venv/bin/python", project / "venv/bin/python"):
         if p.exists():
             cands.append(str(p))

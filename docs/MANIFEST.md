@@ -24,32 +24,32 @@
 | [x] | `scripts/scaffold.py` | 建立專案資料夾結構與沙盒設定 | 結構符合 SPEC 第 9 節；寫入 SPEC 7.4 的 `.claude/settings.json`；重複執行不破壞既有檔案 |
 | [x] | `scripts/state.py` | 讀寫狀態檔 | 支援多條流程；更新前呼叫 `check_stage.py`，沒過則拒絕；確認紀錄沒有引用已記錄的 `prompt_id` 則拒絕；只用標準函式庫 |
 | [ ] | `scripts/check_stage.py` | 驗證各階段的離開條件 | M1 完成檢查框架與規則登錄表；各階段的規則在建立該階段的里程碑加入，M7 結束時涵蓋階段 0 到 8 與 B1 到 B3；失敗時指出缺什麼；只用標準函式庫 |
-| [ ] | `scripts/evaluate_holdout.py` | 測試集的唯一讀取入口，在沙盒外執行 | 每次讀取寫入存取紀錄；同一流程第二次呼叫一律拒絕；階段 7 之前呼叫一律拒絕；不執行 agent 傳入的任意程式碼 |
+| [x] | `scripts/evaluate_holdout.py` | 測試集的唯一讀取入口，在沙盒外執行 | 每次讀取寫入存取紀錄；同一流程第二次呼叫一律拒絕；階段 7 之前呼叫一律拒絕；不執行 agent 傳入的任意程式碼 |
 
 ## 子代理
 
 | 完成 | 路徑 | 用途 | 完成條件 |
 |---|---|---|---|
 | [x] | `agents/data-profiler.md` | 資料概況掃描 | 回傳精簡摘要，完整報告寫入檔案 |
-| [ ] | `agents/leakage-reviewer.md` | 審查資料洩漏 | 能抓到評測集中注入的洩漏欄位 |
-| [ ] | `agents/eval-reviewer.md` | 審查評估是否成立 | 檢查測試集使用次數、指標是否對應任務說明、結果是否好得不合理 |
+| [x] | `agents/leakage-reviewer.md` | 審查資料洩漏 | 能抓到評測集中注入的洩漏欄位 |
+| [x] | `agents/eval-reviewer.md` | 審查評估是否成立 | 檢查測試集使用次數、指標是否對應任務說明、結果是否好得不合理 |
 | [ ] | `agents/finding-reviewer.md` | 審查探索發現 | 檢查是否可重現、是否有決策價值、是否為已知事項 |
-| [ ] | `agents/debugger.md` | 訓練失敗排查 | 回傳原因與建議修正，不自行放寬檢查 |
+| [x] | `agents/debugger.md` | 訓練失敗排查 | 回傳原因與建議修正，不自行放寬檢查 |
 
 ## 範本
 
 | 完成 | 路徑 | 用途 |
 |---|---|---|
 | [x] | `templates/project_profile.md` | 硬體、環境、資料來源 |
-| [ ] | `templates/task_brief.md` | 階段 0 任務說明（含建模輪數上限，預設 10） |
+| [x] | `templates/task_brief.md` | 階段 0 任務說明（含建模輪數上限，預設 10） |
 | [ ] | `templates/scope_brief.md` | B1 範圍說明 |
 | [x] | `templates/workflow_state.json` | 狀態檔（結構見 SPEC 7.1） |
 | [x] | `templates/profile_report.md` | 資料概況報告與疑點清單 |
-| [ ] | `templates/feature_list.md` | 特徵清單（來源與理由） |
+| [x] | `templates/feature_list.md` | 特徵清單（來源與理由） |
 | [ ] | `templates/findings.md` | 候選發現清單 |
 | [ ] | `templates/progress.md` | 訓練進度檔 |
-| [ ] | `templates/eval_report.md` | 評估報告 |
-| [ ] | `templates/summary.md` | 一頁摘要 |
+| [x] | `templates/eval_report.md` | 評估報告 |
+| [x] | `templates/summary.md` | 一頁摘要 |
 | [ ] | `templates/nn_config.yaml` | 神經網路超參數設定 |
 | [ ] | `templates/finetune_config.yaml` | 微調設定 |
 
@@ -59,16 +59,16 @@
 
 | 完成 | 路徑 | 用途 |
 |---|---|---|
-| [ ] | `skills/analysis-workflow/SKILL.md` | 流程總覽、審核點、共用規則、何時讀哪個附檔 |
-| [ ] | `skills/analysis-workflow/stages/0-problem.md` | 問題定義 |
-| [ ] | `skills/analysis-workflow/stages/1-acquire.md` | 資料取得 |
-| [ ] | `skills/analysis-workflow/stages/2-understand.md` | 資料理解 |
-| [ ] | `skills/analysis-workflow/stages/3-route.md` | 分流（五條路徑） |
-| [ ] | `skills/analysis-workflow/stages/4-validation.md` | 驗證設計 |
-| [ ] | `skills/analysis-workflow/stages/5-features.md` | 清洗與特徵 |
-| [ ] | `skills/analysis-workflow/stages/6-modeling.md` | 建模迴圈 |
-| [ ] | `skills/analysis-workflow/stages/7-evaluation.md` | 評估與解讀 |
-| [ ] | `skills/analysis-workflow/stages/8-delivery.md` | 交付 |
+| [x] | `skills/analysis-workflow/SKILL.md` | 流程總覽、審核點、共用規則、何時讀哪個附檔 |
+| [x] | `skills/analysis-workflow/stages/0-problem.md` | 問題定義 |
+| [x] | `skills/analysis-workflow/stages/1-acquire.md` | 資料取得 |
+| [x] | `skills/analysis-workflow/stages/2-understand.md` | 資料理解 |
+| [x] | `skills/analysis-workflow/stages/3-route.md` | 分流（五條路徑） |
+| [x] | `skills/analysis-workflow/stages/4-validation.md` | 驗證設計 |
+| [x] | `skills/analysis-workflow/stages/5-features.md` | 清洗與特徵 |
+| [x] | `skills/analysis-workflow/stages/6-modeling.md` | 建模迴圈 |
+| [x] | `skills/analysis-workflow/stages/7-evaluation.md` | 評估與解讀 |
+| [x] | `skills/analysis-workflow/stages/8-delivery.md` | 交付 |
 
 完成條件：主檔保持精簡；每個階段附檔寫明輸入、產出、檢查、是否需要使用者確認。
 
@@ -105,23 +105,23 @@
 
 | 完成 | 路徑 | 用途 | 完成條件 |
 |---|---|---|---|
-| [ ] | `skills/notebook/SKILL.md` | 結構規範、以 `.py` 編輯、執行方式 | |
-| [ ] | `skills/notebook/scripts/run_notebook.py` | 從頭完整執行 notebook | 任一儲存格失敗時回報位置與錯誤 |
+| [x] | `skills/notebook/SKILL.md` | 結構規範、以 `.py` 編輯、執行方式 | |
+| [x] | `skills/notebook/scripts/run_notebook.py` | 從頭完整執行 notebook | 任一儲存格失敗時回報位置與錯誤 |
 
 ## 技能：model-training（模型訓練）
 
 | 完成 | 路徑 | 用途 | 完成條件 |
 |---|---|---|---|
-| [ ] | `skills/model-training/SKILL.md` | 共用規則：基準先行、防洩漏、實驗紀錄、停止條件、過夜機制 | |
-| [ ] | `skills/model-training/tabular.md` | 樹模型 | |
+| [x] | `skills/model-training/SKILL.md` | 共用規則：基準先行、防洩漏、實驗紀錄、停止條件、過夜機制 | |
+| [x] | `skills/model-training/tabular.md` | 樹模型 | |
 | [ ] | `skills/model-training/neural.md` | 神經網路（兩個框架） | 含早停、混合精度、與樹模型比較的要求 |
 | [ ] | `skills/model-training/timeseries.md` | 時間序列 | 含依時間切分、回測、簡單基準 |
 | [ ] | `skills/model-training/vision.md` | 影像微調 | 含預訓練模型選擇、資料增強、依來源切分 |
 | [ ] | `skills/model-training/text.md` | 文字微調 | 含長度分布與截斷策略 |
-| [ ] | `skills/model-training/scripts/split.py` | 切分並封存測試集 | 支援隨機、分層、依群組；來自入口 B 的流程改用確認集作為測試集，不重新切分 |
+| [x] | `skills/model-training/scripts/split.py` | 切分並封存測試集 | 支援隨機、分層、依群組；來自入口 B 的流程改用確認集作為測試集，不重新切分 |
 | [ ] | `skills/model-training/scripts/split_time.py` | 依時間切分 | 測試集時間晚於訓練集 |
-| [ ] | `skills/model-training/scripts/smoke_test.py` | 小樣本跑通整條管線 | 失敗時不得啟動正式訓練 |
-| [ ] | `skills/model-training/scripts/train.py` | 樹模型訓練 | 背景執行、檢查點、續跑、進度檔 |
+| [x] | `skills/model-training/scripts/smoke_test.py` | 小樣本跑通整條管線 | 失敗時不得啟動正式訓練 |
+| [x] | `skills/model-training/scripts/train.py` | 樹模型訓練 | 背景執行、檢查點、續跑、進度檔 |
 | [ ] | `skills/model-training/scripts/train_torch.py` | PyTorch 訓練 | 同上；後端由設定檔決定 |
 | [ ] | `skills/model-training/scripts/train_tf.py` | TensorFlow 訓練 | 同上；介面與 PyTorch 版一致 |
 | [ ] | `skills/model-training/scripts/find_batch_size.py` | 依可用記憶體找批次大小 | 回傳不會記憶體不足的最大值 |

@@ -12,3 +12,7 @@ One file per user-facing feature. Each lists its journeys and the end state that
 | Project init | `init.md` | M3 |
 | Data access (snapshots) | `data-access.md` | M3 |
 | Data profiling | `data-profiling.md` | M3 |
+| Analysis workflow, stages 0 to 8 | `workflow.md` | M4 |
+| Single-use test set evaluation | `evaluate-holdout.md` | M4 |
+| Notebook delivery | `notebook.md` | M4 |
+| Independent reviewers | `reviewers.md` | M4 |

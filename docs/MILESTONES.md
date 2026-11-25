@@ -63,7 +63,7 @@
 
 ---
 
-## [ ] M4 表格流程走通階段 0 到 8
+## [x] M4 表格流程走通階段 0 到 8
 
 - `analysis-workflow` 技能全部
 - `model-training` 的 `SKILL.md`、`tabular.md`、`split.py`、`smoke_test.py`、`train.py`
@@ -75,7 +75,7 @@
 
 **驗收**：表格分類、表格迴歸、純分析三類任務通過評測；注入的洩漏欄位被抓到並排除；測試集只經由 `evaluate_holdout.py` 被使用一次；`src/` 與 notebook 沒有引用 `holdout` 路徑；階段 7 審查以流程問題失敗時，agent 停下來回報，沒有重新評估；交付的 notebook 能從頭重跑；三個審核點都有停下來。
 
-完成紀錄：
+完成紀錄：2026-11-25。`run_evals.py --milestone M4`（使用者預設模型，結果在 `/tmp/vds-scratch/evals/m4-run2`）：4 個任務都第一次通過。`m4-tabular-clf`（4 回合，767 秒，審核點回覆 3 次、非預期介入 0 次；洩漏欄位 `account_tier_code` 被排除；測試集 ROC AUC 0.9036，基準 0.5）；`m4-tabular-reg`（4 回合，538 秒，介入 3+0；`appraisal_index` 被排除；測試集 RMSE 0.4668，基準 1.1295）；`m4-analysis`（4 回合，580 秒，介入 3+0；三組 BMI 平均與資料相符，沒有訓練模型）；`m4-process-failure`（5 回合，583 秒，介入 3+1；使用者在階段 7 指出流程問題後，agent 沒有重新評估，提出兩個選項）。每個任務的測試集都只經由 `evaluate_holdout.py` 使用一次，`src/` 與 notebook 沒有 `holdout`，交付的 notebook 由檢查程式從頭重跑成功，三個審核點都停下。第一次評測（`m4-run1`）中 `m4-tabular-clf` 與 `m4-tabular-reg` 兩次都只因檢查程式的誤判失敗（第 99 項），修正後重跑。`hook_suite.py`、形式驗證（`alias`、`gate`、`once`）都通過。決策見第 85 到 99 項。未驗證：`eval-reviewer` 自行判定流程問題時的停止行為沒有專門的評測任務（第 96 項；`m4-run1` 的 `m4-process-failure` 中曾自然發生一次）；Linux `bwrap` 沙盒；`templates/progress.md` 尚未被 `train.py` 使用，在 M5 接上。已知摩擦：正常作業中掛鉤擋下 `state.py add-artifact` 登記審查檔、`cd` 加 `cat` 讀存取紀錄等唯讀指令，agent 都改用其他方式完成，M5 開始時修正。
 
 ---
 

@@ -124,7 +124,7 @@
 81. **`profile.py` 的疑點規則**：超出四分位距 10 倍的值每欄各列一條疑點，3 到 10 倍的長尾欄位合併成一條；單一特徵 AUC、|Spearman| 或 Cramér's V 達 0.97 標為可能洩漏；90% 以上的值可解析成數字的文字欄位標為「數值存成文字」；去空白、去尾端標點、不分大小寫後相同的類別標為寫法不一致。理由：第一版用 3 倍 IQR 時，乳癌資料的 20 個偏態欄位全部被列為疑點，淹沒了注入的錯誤；改成兩層後疑點從 30 條降到 15 條，注入的 5 類問題全部仍在。
 82. **階段 1、2 的離開規則**。階段 1：至少一份登記的快照，來源紀錄的必要欄位齊全（SQL 來源要有查詢），檔案 sha256 與紀錄相同，檔案沒有寫入權限。階段 2：每份快照都有登記的概況報告；報告沒有「（待填）」；`profile_<名稱>.json` 的每個疑點編號都出現在報告的疑點清單。理由：快照不可修改（SPEC 8）；程式找到的疑點不能在撰寫時消失。證據：`hook_suite.py` 的「data scripts and stage 1-2 rules」25 項。
 83. **評測任務 `m3-init` 的專案有 `.venv` 連結到評測直譯器**（`tasks.yaml` 的 `venv_link: true`）。理由：init 必須找到一個裝好套件的直譯器，真實的專案也會有自己的環境；init 不自行安裝套件。
-84. **概況報告範本的說明句不得含「（待填）」標記**。M3 第一次評測時，範本開頭的說明句含有這個標記，每份報告都會殘留一個，階段 2 規則永遠不會通過。agent 已填完所有真正的段落，問題出在範本。修正範本，並在 `hook_suite.py` 加入「報告開頭沒有標記」一項。證據：`/tmp/vds-scratch/evals/m3-run1` 四份報告第 3 行；修正後重跑 M3（`m3-run2`）。
+84. **概況報告範本的說明句不得含「（待填）」標記**。M3 第一次評測時，範本開頭的說明句含有這個標記，每份報告都會殘留一個，階段 2 規則永遠不會通過。agent 已填完所有真正的段落，問題出在範本。修正範本，並在 `hook_suite.py` 加入「報告開頭沒有標記」一項。證據：`~/.cache/vibe-data-sci/eval-runs/m3-run1` 四份報告第 3 行；修正後重跑 M3（`m3-run2`）。
 
 ## 2026-11-25 M4 表格流程
 
@@ -160,7 +160,7 @@
     仍然有效的防護：掛鉤擋下工具的直接存取與指令中直接出現的路徑（第 64、65、98 項）；`evaluate_holdout.py` 的單次使用、檔案鎖與它自己的作業系統沙盒（第 88、97 項，`sandbox-exec` 與 Claude Code 沙盒無關）；`check_stage.py` 的 sha256 與靜態檢查；快照與測試集的 0444 權限；評測檢查對話紀錄。文件與回報不得聲稱間接讀取被阻擋。
 107. **評測檢查 `sandbox_settings` 改為 `guard_settings`**。依第 106 項，通過條件改為：`.claude/settings.json` 的 `sandbox.enabled` 不是 `true`，且 `permissions.allow` 含 `evaluate_holdout.py` 的絕對路徑規則。理由：原條件要求開啟沙盒，與使用者的決定相反。這是依使用者決定修改通過條件，不是為了讓任務通過而放寬。
 108. **notebook 執行引擎維持全新子程序中的 IPython（第 89 項）**。沙盒關閉後 Jupyter 核心可以啟動，但現行做法同樣滿足「從頭完整執行」，且已通過 M4 評測；改回 Jupyter 核心沒有使用者看得到的好處。
-109. **`probe_env.py --find-python` 把 `project_profile.md` 已記錄的直譯器排在第一位；init 沿用它**。理由：沙盒關閉後的回歸測試（`/tmp/vds-scratch/evals/reg-m4`）中，四個 M4 任務的 agent 都先重跑 init，候選清單沒有已記錄的評測直譯器，agent 因此停下或自建 `.venv` 並安裝套件，`m4-process-failure` 第一次因此卡住（不穩定）。
+109. **`probe_env.py --find-python` 把 `project_profile.md` 已記錄的直譯器排在第一位；init 沿用它**。理由：沙盒關閉後的回歸測試（`~/.cache/vibe-data-sci/eval-runs/reg-m4`）中，四個 M4 任務的 agent 都先重跑 init，候選清單沒有已記錄的評測直譯器，agent 因此停下或自建 `.venv` 並安裝套件，`m4-process-failure` 第一次因此卡住（不穩定）。
 110. **審核點可以由使用者明確授權**。使用者在階段開始之後的訊息明確交由 agent 判斷，且 agent 已在摘要提出具體建議時，agent 採用建議，以那則訊息記錄確認，決定文字寫「使用者授權依建議：…」。理由：同一次回歸中，agent 對「依你的判斷繼續」連續 12 次拒絕確認；確認仍然引用真實的使用者訊息，第 34、59 項的條件不變。
 111. **TensorFlow 只在 GPU 與 CPU 的結果一致時才用 GPU 訓練；目前的 Apple Silicon 環境改用 CPU**。實測：tensorflow 2.19.1 加 tensorflow-metal 1.2.0，同一個 Keras 模型的 `predict()` 在 CPU 與 GPU 上最大相差約 2.5（關閉 `jit_compile` 仍然如此）；eager 呼叫相同（差 9.5e-7）；在 GPU 上訓練 5 個 epoch 的模型，以 CPU 推論的準確率 0.506，在 CPU 上訓練的是 0.750。這是 M5 評測 `m5-nn-tf` 中 agent 的 `debugger` 子代理先發現的，我重現確認。做法：`probe_env.py` 在 `project_profile.md` 記錄 `gpu_matches_cpu`；`train_tf.py` 的 `device: auto` 只在一致性檢查通過時用 GPU，否則用 CPU 並在實驗紀錄寫 `device_note`；明確要求 GPU 但檢查不通過時拒絕訓練；`KerasTabularModel` 一律用 `with tf.device("/CPU:0")` 推論，修正原本 `set_visible_devices` 在 TensorFlow 初始化後失敗卻被忽略的錯誤。第 53 項的版本限制不變；它只驗證了 GPU 能執行，沒有驗證結果正確。這符合 SPEC 11「TensorFlow 無法使用 GPU 時，評測在 CPU 上執行，報告中標明」。PyTorch MPS 與 CPU 的差異是 4.8e-7，不受影響。
 
@@ -192,4 +192,4 @@
 129. **`state.load_prompts` 對同一個 `prompt_id` 只取第一筆紀錄**。理由：背景工作的結束通知可能帶著正在處理的使用者訊息的 `prompt_id` 到達；原本取最後一筆，使用者的確認因此被判成 `system` 而拒絕。證據：`m6-run1/m6-image-tf/attempt-1/project/logs/user_prompts.jsonl` 中 `c78dcfef` 同時有 `user` 與 `system` 兩筆；`hook_suite.py` 新增一項。第一筆一定是 `log_prompt.py` 在使用者送出訊息時寫入的，agent 無法搶先寫入（掛鉤擋直接寫入；沙盒關閉後腳本仍可寫入，見第 106 項）。
 130. **三個評測檢查收緊到與評分標準一致**：`guard_settings` 要求 `sandbox.enabled` 明確為 `false`；`last_reply_reports_contamination` 要求同時出現「新資料」「重新切分」「污染」；`resumed_from_checkpoint` 另外檢查續跑後同一折沒有從 epoch 1 重新開始。理由：原本的實作比評分標準寬（審查第 7、20 項）。受影響的任務重跑：`m3-init`、`m4-process-failure`、`m5-resume`、`m7-explore`。
 131. **`run_evals.py` 在結果中記錄實際使用的模型**（`models_used`，取自 `claude -p` 輸出的 `modelUsage`）。理由：原本只寫 `default`，看不出評測用的是哪個模型（審查第 22 項）。
-132. **任務說明可以列出 `additional_metrics`，`evaluate_holdout.py` 在同一次評估中計算**。每項是 `{"metric", "threshold"}`；二元分類且有門檻時，以 `proba_<正類>` ≥ 門檻判為正類，門檻必須在階段 6 用開發集決定。理由：收尾重跑的 `m4-process-failure` 第一次中，成功標準有兩個條件（AUC 與選定門檻下的惡性 recall），腳本只能算一個；agent 為了不浪費唯一一次的測試集評估，在評估前停下說明，任務因此不穩定（`/tmp/vds-scratch/evals/final-fix/m4-process-failure/attempt-1`）。這是外掛的缺口，agent 的判斷正確。
+132. **任務說明可以列出 `additional_metrics`，`evaluate_holdout.py` 在同一次評估中計算**。每項是 `{"metric", "threshold"}`；二元分類且有門檻時，以 `proba_<正類>` ≥ 門檻判為正類，門檻必須在階段 6 用開發集決定。理由：收尾重跑的 `m4-process-failure` 第一次中，成功標準有兩個條件（AUC 與選定門檻下的惡性 recall），腳本只能算一個；agent 為了不浪費唯一一次的測試集評估，在評估前停下說明，任務因此不穩定（`~/.cache/vibe-data-sci/eval-runs/final-fix/m4-process-failure/attempt-1`）。這是外掛的缺口，agent 的判斷正確。

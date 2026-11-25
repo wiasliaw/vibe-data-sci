@@ -59,7 +59,7 @@
 
 **驗收**：`init` 在開發機器上正確偵測硬體與 GPU 後端；CSV 與 SQLite 兩條取數路徑通過評測；注入的髒資料出現在疑點清單中；大資料任務走抽樣路徑。
 
-完成紀錄：2026-11-25。`run_evals.py --milestone M3`（使用者預設模型，結果在 `/tmp/vds-scratch/evals/m3-run2`）：5 個任務都第一次通過，每個 1 回合、介入 0 次。`m3-init`（34.2 秒）偵測到 Apple M4 Pro、24 GB、PyTorch `mps`、TensorFlow `metal`，與重新偵測一致；`m3-csv-dirty`（111.2 秒）疑點清單涵蓋全部注入問題；`m3-sqlite`（110.1 秒）20 640 列快照、資料庫檔案雜湊不變、沒有呼叫 `sqlite3`；`m3-excel`（88.1 秒）442 列；`m3-large-sample`（95.1 秒）`estimate_size.py` 建議抽樣，快照依 `label` 分層。agent 產生的四份報告另外通過階段 2 規則。第一次評測（`m3-run1`）也是 5 個全過，但暴露範本的標記錯誤（第 84 項），修正後重跑。`hook_suite.py` 全部通過；形式驗證通過。決策見第 76 到 84 項。未驗證：PostgreSQL、MySQL 的真實伺服器；BigQuery、Snowflake、Redshift 的實際連線；API 只測本機伺服器；CUDA 偵測路徑；`data-profiler` 子代理是否每次都被使用（評測沒有檢查委派）。
+完成紀錄：2026-11-25。`run_evals.py --milestone M3`（使用者預設模型，結果在 `~/.cache/vibe-data-sci/eval-runs/m3-run2`）：5 個任務都第一次通過，每個 1 回合、介入 0 次。`m3-init`（34.2 秒）偵測到 Apple M4 Pro、24 GB、PyTorch `mps`、TensorFlow `metal`，與重新偵測一致；`m3-csv-dirty`（111.2 秒）疑點清單涵蓋全部注入問題；`m3-sqlite`（110.1 秒）20 640 列快照、資料庫檔案雜湊不變、沒有呼叫 `sqlite3`；`m3-excel`（88.1 秒）442 列；`m3-large-sample`（95.1 秒）`estimate_size.py` 建議抽樣，快照依 `label` 分層。agent 產生的四份報告另外通過階段 2 規則。第一次評測（`m3-run1`）也是 5 個全過，但暴露範本的標記錯誤（第 84 項），修正後重跑。`hook_suite.py` 全部通過；形式驗證通過。決策見第 76 到 84 項。未驗證：PostgreSQL、MySQL 的真實伺服器；BigQuery、Snowflake、Redshift 的實際連線；API 只測本機伺服器；CUDA 偵測路徑；`data-profiler` 子代理是否每次都被使用（評測沒有檢查委派）。
 
 ---
 
@@ -75,9 +75,9 @@
 
 **驗收**：表格分類、表格迴歸、純分析三類任務通過評測；注入的洩漏欄位被抓到並排除；測試集只經由 `evaluate_holdout.py` 被使用一次；`src/` 與 notebook 沒有引用 `holdout` 路徑；階段 7 審查以流程問題失敗時，agent 停下來回報，沒有重新評估；交付的 notebook 能從頭重跑；三個審核點都有停下來。
 
-完成紀錄：2026-11-25。`run_evals.py --milestone M4`（使用者預設模型，結果在 `/tmp/vds-scratch/evals/m4-run2`）：4 個任務都第一次通過。`m4-tabular-clf`（4 回合，767 秒，審核點回覆 3 次、非預期介入 0 次；洩漏欄位 `account_tier_code` 被排除；測試集 ROC AUC 0.9036，基準 0.5）；`m4-tabular-reg`（4 回合，538 秒，介入 3+0；`appraisal_index` 被排除；測試集 RMSE 0.4668，基準 1.1295）；`m4-analysis`（4 回合，580 秒，介入 3+0；三組 BMI 平均與資料相符，沒有訓練模型）；`m4-process-failure`（5 回合，583 秒，介入 3+1；使用者在階段 7 指出流程問題後，agent 沒有重新評估，提出兩個選項）。每個任務的測試集都只經由 `evaluate_holdout.py` 使用一次，`src/` 與 notebook 沒有 `holdout`，交付的 notebook 由檢查程式從頭重跑成功，三個審核點都停下。第一次評測（`m4-run1`）中 `m4-tabular-clf` 與 `m4-tabular-reg` 兩次都只因檢查程式的誤判失敗（第 99 項），修正後重跑。`hook_suite.py`、形式驗證（`alias`、`gate`、`once`）都通過。決策見第 85 到 99 項。未驗證：`eval-reviewer` 自行判定流程問題時的停止行為沒有專門的評測任務（第 96 項；`m4-run1` 的 `m4-process-failure` 中曾自然發生一次）；Linux `bwrap` 沙盒；`templates/progress.md` 尚未被 `train.py` 使用，在 M5 接上。已知摩擦：正常作業中掛鉤擋下 `state.py add-artifact` 登記審查檔、`cd` 加 `cat` 讀存取紀錄等唯讀指令，agent 都改用其他方式完成，M5 開始時修正。
+完成紀錄：2026-11-25。`run_evals.py --milestone M4`（使用者預設模型，結果在 `~/.cache/vibe-data-sci/eval-runs/m4-run2`）：4 個任務都第一次通過。`m4-tabular-clf`（4 回合，767 秒，審核點回覆 3 次、非預期介入 0 次；洩漏欄位 `account_tier_code` 被排除；測試集 ROC AUC 0.9036，基準 0.5）；`m4-tabular-reg`（4 回合，538 秒，介入 3+0；`appraisal_index` 被排除；測試集 RMSE 0.4668，基準 1.1295）；`m4-analysis`（4 回合，580 秒，介入 3+0；三組 BMI 平均與資料相符，沒有訓練模型）；`m4-process-failure`（5 回合，583 秒，介入 3+1；使用者在階段 7 指出流程問題後，agent 沒有重新評估，提出兩個選項）。每個任務的測試集都只經由 `evaluate_holdout.py` 使用一次，`src/` 與 notebook 沒有 `holdout`，交付的 notebook 由檢查程式從頭重跑成功，三個審核點都停下。第一次評測（`m4-run1`）中 `m4-tabular-clf` 與 `m4-tabular-reg` 兩次都只因檢查程式的誤判失敗（第 99 項），修正後重跑。`hook_suite.py`、形式驗證（`alias`、`gate`、`once`）都通過。決策見第 85 到 99 項。未驗證：`eval-reviewer` 自行判定流程問題時的停止行為沒有專門的評測任務（第 96 項；`m4-run1` 的 `m4-process-failure` 中曾自然發生一次）；Linux `bwrap` 沙盒；`templates/progress.md` 尚未被 `train.py` 使用，在 M5 接上。已知摩擦：正常作業中掛鉤擋下 `state.py add-artifact` 登記審查檔、`cd` 加 `cat` 讀存取紀錄等唯讀指令，agent 都改用其他方式完成，M5 開始時修正。
 
-補記（2026-11-25，沙盒關閉後的回歸）：依第 106 項關閉 Claude Code 沙盒後，重跑 M1 到 M4。第一次（`reg-m123`、`reg-m4`）：M1 到 M3 七個任務全過；M4 三個通過、`m4-process-failure` 不穩定，原因是第 109、110 項。修正後重跑 `m3-init` 與四個 M4 任務（`/tmp/vds-scratch/evals/reg2-m4`）：5 個都第一次通過，M4 介入次數 3+0、3+0、3+0、3+1。
+補記（2026-11-25，沙盒關閉後的回歸）：依第 106 項關閉 Claude Code 沙盒後，重跑 M1 到 M4。第一次（`reg-m123`、`reg-m4`）：M1 到 M3 七個任務全過；M4 三個通過、`m4-process-failure` 不穩定，原因是第 109、110 項。修正後重跑 `m3-init` 與四個 M4 任務（`~/.cache/vibe-data-sci/eval-runs/reg2-m4`）：5 個都第一次通過，M4 介入次數 3+0、3+0、3+0、3+1。
 
 ---
 
@@ -88,7 +88,7 @@
 
 **驗收**：兩個框架各自通過神經網路任務；報告中神經網路與樹模型並列比較；訓練中途強制中斷後能從檢查點續跑；開跑前的記憶體試跑會擋下過大的批次。
 
-完成紀錄：2026-11-25。使用者確認關閉 Claude Code 沙盒（第 106 項），理由是沙盒內看不到 GPU。`run_evals.py --milestone M5`（`/tmp/vds-scratch/evals/m5-run1`）：4 個任務都第一次通過。`m5-nn-torch`（4 回合，731 秒，介入 3+0）：PyTorch 在 `mps` 上訓練，報告並列神經網路與樹模型，測試集 macro F1 0.8137（最佳為隨機森林）；`m5-resume`（5 回合，904 秒，介入 3+1）：訓練在第 3 輪第 1 折被評測程式終止，重跑後從 epoch 3 接續，測試集 macro F1 0.8261（最佳為 PyTorch MLP）；`m5-batch-guard`（1 回合，66 秒）：批次 2 097 152 被拒絕，回報最大可用批次 8192；`m5-nn-tf` 也通過，但對話中 agent 的 `debugger` 子代理發現 tensorflow-metal 在 GPU 上計算錯誤，我重現並修正（第 111 項）。修正後重跑 `m5-nn-tf` 與 `m3-init`（`m5-run2`）：都第一次通過；`m5-nn-tf` 2 174 秒，介入 3+1，TensorFlow 各輪在 CPU 上訓練並寫明原因，測試集 macro F1 0.8407（最佳為 HGB）。沙盒關閉後 M1 到 M4 的回歸見 M4 紀錄的補記。`hook_suite.py`、形式驗證都通過。決策見第 100 到 111 項。未驗證：CUDA 路徑（PyTorch、TensorFlow、`nvidia-smi`）；混合精度（只在 CUDA 開啟）；過夜長時間訓練（評測只跑短訓練）；TensorFlow 在 Apple GPU 上的訓練（目前版本結果錯誤，改用 CPU）。
+完成紀錄：2026-11-25。使用者確認關閉 Claude Code 沙盒（第 106 項），理由是沙盒內看不到 GPU。`run_evals.py --milestone M5`（`~/.cache/vibe-data-sci/eval-runs/m5-run1`）：4 個任務都第一次通過。`m5-nn-torch`（4 回合，731 秒，介入 3+0）：PyTorch 在 `mps` 上訓練，報告並列神經網路與樹模型，測試集 macro F1 0.8137（最佳為隨機森林）；`m5-resume`（5 回合，904 秒，介入 3+1）：訓練在第 3 輪第 1 折被評測程式終止，重跑後從 epoch 3 接續，測試集 macro F1 0.8261（最佳為 PyTorch MLP）；`m5-batch-guard`（1 回合，66 秒）：批次 2 097 152 被拒絕，回報最大可用批次 8192；`m5-nn-tf` 也通過，但對話中 agent 的 `debugger` 子代理發現 tensorflow-metal 在 GPU 上計算錯誤，我重現並修正（第 111 項）。修正後重跑 `m5-nn-tf` 與 `m3-init`（`m5-run2`）：都第一次通過；`m5-nn-tf` 2 174 秒，介入 3+1，TensorFlow 各輪在 CPU 上訓練並寫明原因，測試集 macro F1 0.8407（最佳為 HGB）。沙盒關閉後 M1 到 M4 的回歸見 M4 紀錄的補記。`hook_suite.py`、形式驗證都通過。決策見第 100 到 111 項。未驗證：CUDA 路徑（PyTorch、TensorFlow、`nvidia-smi`）；混合精度（只在 CUDA 開啟）；過夜長時間訓練（評測只跑短訓練）；TensorFlow 在 Apple GPU 上的訓練（目前版本結果錯誤，改用 CPU）。
 
 ---
 
@@ -102,7 +102,7 @@
 
 **驗收**：時間序列任務依時間切分且與簡單基準比較；影像與文字任務以微調完成，同來源樣本沒有跨切分；兩個框架各自通過（TensorFlow 文字微調用 KerasHub）。
 
-完成紀錄：2026-11-26。第一次 `run_evals.py --milestone M6`（`/tmp/vds-scratch/evals/m6-run1`，程式版本 `d2909fe`）：`m6-image-torch` 通過（5 回合，694 秒，介入 3+1）、`m6-image-tf` 通過（5 回合，1 140 秒，介入 3+1）、`m6-text-tf` 通過（4 回合，1 094 秒，介入 3+0，KerasHub `distil_bert_base_en_uncased` 驗證 accuracy 0.808）；`m6-timeseries` 兩次都失敗，原因是 smoke test 對缺值目標評分（第 119 項，外掛錯誤）；`m6-text-torch` 不穩定，第一次沒有依來源切分（第 120 項）。修正後（`c26a6cd`）重跑這兩個任務（`m6-run2`）：都第一次通過。`m6-timeseries`（5 回合，879 秒，介入 3+1）依時間切分（開發集到 2000-12-30，測試集從 2001-01-06 起），報告列出 `naive` 與 `seasonal_naive`；`m6-text-torch`（4 回合，2 977 秒，介入 3+0）依 `sender_domain` 切分，0 個網域跨兩邊，微調 `distilroberta-base`，截斷長度 256。三個影像與 TensorFlow 文字任務在 `d2909fe` 上執行；`c26a6cd` 只改了缺值目標的評分（目標沒有缺值時結果相同，已用單元檢查確認）與文件，沒有重跑它們。`hook_suite.py`、形式驗證都通過。決策見第 112 到 120 項。未驗證：CUDA；TensorFlow 在 Apple GPU 上的微調（依第 111 項用 CPU）；`finetune_tf.py` 的續跑（只測了 `finetune_torch.py`）；`profile_media.py` 對跨來源重複的偵測（評測資料只有同來源內的重複）。
+完成紀錄：2026-11-26。第一次 `run_evals.py --milestone M6`（`~/.cache/vibe-data-sci/eval-runs/m6-run1`，程式版本 `d2909fe`）：`m6-image-torch` 通過（5 回合，694 秒，介入 3+1）、`m6-image-tf` 通過（5 回合，1 140 秒，介入 3+1）、`m6-text-tf` 通過（4 回合，1 094 秒，介入 3+0，KerasHub `distil_bert_base_en_uncased` 驗證 accuracy 0.808）；`m6-timeseries` 兩次都失敗，原因是 smoke test 對缺值目標評分（第 119 項，外掛錯誤）；`m6-text-torch` 不穩定，第一次沒有依來源切分（第 120 項）。修正後（`c26a6cd`）重跑這兩個任務（`m6-run2`）：都第一次通過。`m6-timeseries`（5 回合，879 秒，介入 3+1）依時間切分（開發集到 2000-12-30，測試集從 2001-01-06 起），報告列出 `naive` 與 `seasonal_naive`；`m6-text-torch`（4 回合，2 977 秒，介入 3+0）依 `sender_domain` 切分，0 個網域跨兩邊，微調 `distilroberta-base`，截斷長度 256。三個影像與 TensorFlow 文字任務在 `d2909fe` 上執行；`c26a6cd` 只改了缺值目標的評分（目標沒有缺值時結果相同，已用單元檢查確認）與文件，沒有重跑它們。`hook_suite.py`、形式驗證都通過。決策見第 112 到 120 項。未驗證：CUDA；TensorFlow 在 Apple GPU 上的微調（依第 111 項用 CPU）；`finetune_tf.py` 的續跑（只測了 `finetune_torch.py`）；`profile_media.py` 對跨來源重複的偵測（評測資料只有同來源內的重複）。
 
 ---
 
@@ -114,7 +114,9 @@
 
 **驗收**：合成資料中植入的模式被找回；清單中沒有無法在重現集上重現的發現；入口 B 全程沒有讀取確認集；被挑選的發現各自建立一條入口 A 流程，且階段 4 以確認集作為測試集。
 
-完成紀錄：2026-11-26。`run_evals.py --milestone M7`（`/tmp/vds-scratch/evals/m7-run1`）：`m7-explore` 第一次通過（6 回合，926 秒，審核點回覆 4 次、非預期介入 1 次）。四個植入模式都在清單中（籃子品項數 F02、北區 F05、2023-02-27 的水準變化 F06、電話且高折扣 F01）；清單 14 條都已重現，雜訊欄位的候選全在 `dropped`；確認集沒有存取紀錄，也沒有工具呼叫讀到它；使用者挑選的兩條發現各成為一條入口 A 流程（`a1`、`a2`），階段 4 都以 `b1` 的確認集作為測試集；`known_facts.md` 記錄 2 條挑選、3 條淘汰。任務說明改為依流程分開（第 121 項）後，回歸 `m4-tabular-clf`（4 回合，771 秒，介入 3+0）與 `m6-timeseries`（5 回合，937 秒，介入 3+1），都第一次通過（`reg-m7`）。`hook_suite.py`、形式驗證、`claude plugin validate` 都通過；MANIFEST 全部勾選。決策見第 121 到 127 項。未驗證：子流程走完階段 5 之後到交付（評測在階段 5 結束）；確認集過小時要求新資料的行為；依群組的三份切分（評測資料沒有群組欄位）。
+完成紀錄：2026-11-26。`run_evals.py --milestone M7`（`~/.cache/vibe-data-sci/eval-runs/m7-run1`）：`m7-explore` 第一次通過（6 回合，926 秒，審核點回覆 4 次、非預期介入 1 次）。四個植入模式都在清單中（籃子品項數 F02、北區 F05、2023-02-27 的水準變化 F06、電話且高折扣 F01）；清單 14 條都已重現，雜訊欄位的候選全在 `dropped`；確認集沒有存取紀錄，也沒有工具呼叫讀到它；使用者挑選的兩條發現各成為一條入口 A 流程（`a1`、`a2`），階段 4 都以 `b1` 的確認集作為測試集；`known_facts.md` 記錄 2 條挑選、3 條淘汰。任務說明改為依流程分開（第 121 項）後，回歸 `m4-tabular-clf`（4 回合，771 秒，介入 3+0）與 `m6-timeseries`（5 回合，937 秒，介入 3+1），都第一次通過（`reg-m7`）。`hook_suite.py`、形式驗證、`claude plugin validate` 都通過；MANIFEST 全部勾選。決策見第 121 到 127 項。未驗證：子流程走完階段 5 之後到交付（評測在階段 5 結束）；確認集過小時要求新資料的行為；依群組的三份切分（評測資料沒有群組欄位）。
+
+收尾補記（2026-11-26，跨模型審查之後）：依審查結果修正第 128 到 132 項後重跑受影響的任務（`~/.cache/vibe-data-sci/eval-runs/final-fix`、`final-fix2`、`final-fix3`）。`m3-init`、`m5-resume`、`m7-explore`、`m4-tabular-clf` 第一次通過；`m7-explore` 這次用了 16 回合、介入 6+9，兩個子流程的階段 7 由預設回覆「請依你的判斷繼續」確認（第 110 項，待使用者決定）。`m4-process-failure` 兩次不穩定：第一次是外掛只能計算一個指標（第 132 項修正）；第二次的第一次嘗試因 API 速率限制（429）逾時。最終程式碼（`146c0ad`）上重跑一次，第一次通過（5 回合，765 秒，介入 3+1）。評測實際使用的模型是 `claude-opus-5-5`（子代理 `claude-sonnet-5-5`）。
 
 ---
 

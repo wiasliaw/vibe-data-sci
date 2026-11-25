@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 STATE_REL = "logs/workflow_state.json"
@@ -48,6 +49,24 @@ class StateError(Exception):
 
 def now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="microseconds")
+
+
+def canon(p: str | os.PathLike, cwd: str | os.PathLike | None = None) -> str:
+    """Comparable form of a path: absolute, symlinks resolved, NFC, case-folded.
+
+    macOS APFS is case-insensitive and normalization-insensitive by default, so
+    data/HOLDOUT and data/holdout name the same directory. Folding both sides
+    errs toward a match, which is the safe side for a guard.
+    """
+    q = Path(os.path.expanduser(str(p)))
+    if not q.is_absolute():
+        q = Path(cwd or os.getcwd()) / q
+    return unicodedata.normalize("NFC", os.path.realpath(q)).casefold()
+
+
+def is_under(p: str, root: str) -> bool:
+    """True when canon path `p` is `root` or inside it. Both must come from canon()."""
+    return p == root or p.startswith(root.rstrip(os.sep) + os.sep)
 
 
 def find_project(start: str | os.PathLike | None = None) -> Path | None:

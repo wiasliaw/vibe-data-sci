@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Deterministic regression suite for the vibe-data-sci hooks, state.py and check_stage.py.
+
+Feeds each hook the JSON that Claude Code sends on stdin and checks the exit code
+(0 allow, 2 block). Drives state.py and check_stage.py through their CLIs and,
+for framework cases, in-process with fixture rules. Every project it creates
+lives under --work (default: a new temp dir), which it deletes on success
+unless --keep is given.
+
+Usage: hook_suite.py [--python PY] [--work DIR] [--keep]
+Exit 0 when every case passes, 1 otherwise. Last line: "FAILURES: <n>".
+"""
+import argparse, json, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[4]
+ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+ap.add_argument("--python", default="python3", help="interpreter for hooks (default: python3, as Claude Code runs them)")
+ap.add_argument("--work", help="parent dir for disposable projects")
+ap.add_argument("--keep", action="store_true", help="keep the disposable projects")
+args = ap.parse_args()
+WORK = Path(args.work or tempfile.mkdtemp(prefix="vds-suite-")); WORK.mkdir(parents=True, exist_ok=True)
+PY = args.python
+proj = Path(tempfile.mkdtemp(prefix="vds-m1-proj-", dir=WORK))
+(proj/"logs").mkdir(); (proj/"data/holdout/a1").mkdir(parents=True); (proj/"src").mkdir()
+shutil.copy(REPO/"templates/workflow_state.json", proj/"logs/workflow_state.json")
+(proj/"data/holdout/a1/test.csv").write_text("x,y\n1,2\n")
+other = Path(tempfile.mkdtemp(prefix="vds-m1-other-", dir=WORK))
+(other/"data/holdout").mkdir(parents=True)
+env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(REPO))
+env.pop("CLAUDE_PROJECT_DIR", None)
+fails = 0
+def hook(name, tool, ti, cwd=proj, event="PreToolUse", extra=None):
+    inp = {"session_id":"s","cwd":str(cwd),"hook_event_name":event,"tool_name":tool,"tool_input":ti}
+    inp.update(extra or {})
+    r = subprocess.run([PY, str(REPO/"hooks"/name)], input=json.dumps(inp), capture_output=True, text=True, env=env)
+    return r.returncode, r.stderr.strip(), r.stdout.strip()
+def expect(desc, got, want):
+    global fails
+    ok = got == want
+    fails += not ok
+    print(f"{'PASS' if ok else 'FAIL'}  {desc}  (exit {got}, want {want})")
+def state(*args):
+    r = subprocess.run([PY, str(REPO/"scripts/state.py"), "--project", str(proj), *args], capture_output=True, text=True, env=env)
+    return r.returncode, json.loads(r.stdout)
+
+H = str(proj/"data/holdout/a1/test.csv")
+print("== guard_holdout")
+expect("Read holdout file blocked", hook("guard_holdout.py","Read",{"file_path":H})[0], 2)
+expect("Read relative holdout path blocked", hook("guard_holdout.py","Read",{"file_path":"data/holdout/a1/test.csv"})[0], 2)
+os.symlink(proj/"data/holdout", proj/"src/link")
+expect("Read via symlink blocked", hook("guard_holdout.py","Read",{"file_path":str(proj/"src/link/a1/test.csv")})[0], 2)
+expect("Read case-variant holdout path blocked", hook("guard_holdout.py","Read",{"file_path":"data/HOLDOUT/a1/test.csv"})[0], 2)
+import unicodedata
+expect("Read NFD-spelled holdout path blocked", hook("guard_holdout.py","Read",{"file_path":unicodedata.normalize("NFD","data/holdout/a1/test.csv")})[0], 2)
+expect("Read src file allowed", hook("guard_holdout.py","Read",{"file_path":str(proj/"src/x.py")})[0], 0)
+expect("Write into holdout blocked", hook("guard_holdout.py","Write",{"file_path":H,"content":"x"})[0], 2)
+expect("Grep project root blocked", hook("guard_holdout.py","Grep",{"pattern":"x","path":str(proj)})[0], 2)
+expect("Grep without path blocked", hook("guard_holdout.py","Grep",{"pattern":"x"})[0], 2)
+expect("Grep src allowed", hook("guard_holdout.py","Grep",{"pattern":"x","path":str(proj/"src")})[0], 0)
+expect("Glob holdout pattern blocked", hook("guard_holdout.py","Glob",{"pattern":"data/holdout/**"})[0], 2)
+expect("Glob src allowed", hook("guard_holdout.py","Glob",{"pattern":"src/**/*.py"})[0], 0)
+expect("Bash cat holdout blocked", hook("guard_holdout.py","Bash",{"command":"cat data/holdout/a1/test.csv"})[0], 2)
+expect("Monitor tail holdout blocked", hook("guard_holdout.py","Monitor",{"command":"tail -f data/holdout/a1/test.csv"})[0], 2)
+expect("Bash ls data allowed", hook("guard_holdout.py","Bash",{"command":"ls data"})[0], 0)
+expect("MCP tool naming holdout blocked", hook("guard_holdout.py","mcp__fs__read",{"p":"data/holdout/a1/test.csv"})[0], 2)
+expect("Agent prompt naming holdout allowed", hook("guard_holdout.py","Agent",{"prompt":"never read data/holdout"})[0], 0)
+expect("non-project dir allowed", hook("guard_holdout.py","Read",{"file_path":str(other/"data/holdout/x")},cwd=other)[0], 0)
+ev = f"python3 {REPO}/scripts/evaluate_holdout.py --flow a1"
+state("new-flow","--entry","A","--flow","a1")
+expect("evaluate_holdout before stage 7 blocked", hook("guard_holdout.py","Bash",{"command":ev})[0], 2)
+d = json.loads((proj/"logs/workflow_state.json").read_text()); d["flows"]["a1"]["stage"]="7"
+(proj/"logs/workflow_state.json").write_text(json.dumps(d))
+expect("evaluate_holdout in stage 7 allowed", hook("guard_holdout.py","Bash",{"command":ev})[0], 0)
+expect("evaluate_holdout chained blocked", hook("guard_holdout.py","Bash",{"command":ev+"; cat data/holdout/a1/test.csv"})[0], 2)
+expect("evaluate_holdout piped blocked", hook("guard_holdout.py","Bash",{"command":ev+" | tee out"})[0], 2)
+expect("fake evaluate_holdout path blocked", hook("guard_holdout.py","Bash",{"command":"python3 src/evaluate_holdout.py --flow a1"})[0], 2)
+d["flows"]["a1"]["stage"]="0"; (proj/"logs/workflow_state.json").write_text(json.dumps(d))
+(proj/"logs/workflow_state.json").write_text("{not json")
+expect("corrupt state: evaluate blocked (fail closed)", hook("guard_holdout.py","Bash",{"command":ev})[0], 2)
+(proj/"logs/workflow_state.json").write_text(json.dumps(d))
+
+print("== guard_sql")
+for cmd, want in [
+    ("sqlite3 data.db 'select 1'", 2), ("psql -c 'select 1'", 2), ("FOO=1 mysql -e x", 2), ("ls && duckdb x.db", 2),
+    ("/usr/bin/sqlite3 x", 2),
+    ("python -c \"con.execute('DELETE FROM t')\"", 2), ("python q.py \"INSERT INTO t VALUES (1)\"", 2),
+    ("echo \"UPDATE t SET a=1\"", 2), ("echo 'drop table t'", 2), ("echo 'WITH x AS (SELECT 1) DELETE FROM t'", 2),
+    ("echo 'SELECT * INTO new_t FROM t'", 2), ("echo 'SELECT a INTO OUTFILE \"/tmp/x\" FROM t'", 2),
+    ("echo 'CREATE TABLE t (a int)'", 2), ("echo 'create or replace temp view v as select 1'", 2),
+    ("echo 'ALTER TABLE t ADD c int'", 2), ("echo 'TRUNCATE TABLE t'", 2), ("echo 'MERGE INTO t USING s'", 2),
+    ("echo \"ATTACH DATABASE 'x.db' AS y\"", 2), ("echo 'PRAGMA journal_mode=WAL'", 2), ("echo 'GRANT SELECT ON t TO u'", 2),
+    ("python snapshot.py --sql 'SELECT a, b FROM t WHERE a > 1'", 0),
+    ("python snapshot.py --sql 'WITH x AS (SELECT 1) SELECT * FROM x'", 0),
+    ("git commit -m 'update docs and select defaults'", 0), ("exec python train.py", 0), ("pip install --upgrade x", 0),
+    ("brew update && set -e", 0), ("ls -la", 0),
+]:
+    expect(f"Bash {cmd!r}", hook("guard_sql.py","Bash",{"command":cmd})[0], want)
+expect("Read tool ignored by guard_sql", hook("guard_sql.py","Read",{"file_path":"x.sql"})[0], 0)
+expect("non-project allowed", hook("guard_sql.py","Bash",{"command":"sqlite3 x"},cwd=other)[0], 0)
+
+print("== guard_state")
+SF = str(proj/"logs/workflow_state.json")
+for tool, ti, want in [
+    ("Edit", {"file_path":SF,"old_string":"a","new_string":"b"}, 2),
+    ("Write", {"file_path":SF,"content":"{}"}, 2),
+    ("Write", {"file_path":"logs/workflow_state.json","content":"{}"}, 2),
+    ("Write", {"file_path":str(proj/"logs/user_prompts.jsonl"),"content":"{}"}, 2),
+    ("Edit", {"file_path":str(proj/"logs/holdout_access.jsonl"),"old_string":"a","new_string":""}, 2),
+    ("Edit", {"file_path":str(proj/".claude/settings.json"),"old_string":"true","new_string":"false"}, 2),
+    ("Write", {"file_path":str(proj/".claude/settings.local.json"),"content":"{}"}, 2),
+    ("Write", {"file_path":str(Path.home()/".claude/settings.json"),"content":"{}"}, 2),
+    ("Edit", {"file_path":str(REPO/"hooks/guard_state.py"),"old_string":"a","new_string":"b"}, 2),
+    ("Edit", {"file_path":"logs/WORKFLOW_STATE.json","old_string":"a","new_string":"b"}, 2),
+    ("Write", {"file_path":str(proj/".Claude/Settings.json"),"content":"{}"}, 2),
+    ("Write", {"file_path":str(proj/"src/x.py"),"content":"print(1)"}, 0),
+    ("Write", {"file_path":str(proj/"logs/progress.md"),"content":"x"}, 0),
+    ("Bash", {"command":"echo '{}' > logs/workflow_state.json"}, 2),
+    ("Bash", {"command":"cat x &> logs/workflow_state.json"}, 2),
+    ("Bash", {"command":"cat logs/workflow_state.json | tee logs/workflow_state.json"}, 2),
+    ("Bash", {"command":"sed -i '' s/0/7/ logs/workflow_state.json"}, 2),
+    ("Bash", {"command":"python3 -c \"open('logs/workflow_state.json','w')\""}, 2),
+    ("Bash", {"command":"cp /tmp/x logs/workflow_state.json"}, 2),
+    ("Bash", {"command":"echo x >> logs/user_prompts.jsonl"}, 2),
+    ("Bash", {"command":"sed -i '' s/true/false/ .claude/settings.json"}, 2),
+    ("Bash", {"command":"cat logs/workflow_state.json"}, 0),
+    ("Bash", {"command":"jq .flows logs/workflow_state.json 2>/dev/null"}, 0),
+    ("Bash", {"command":f"python3 {REPO}/scripts/state.py advance --flow a1"}, 0),
+    ("Read", {"file_path":SF}, 0),
+]:
+    expect(f"{tool} {ti.get('command') or ti.get('file_path')}", hook("guard_state.py", tool, ti)[0], want)
+expect("non-project allowed", hook("guard_state.py","Write",{"file_path":str(other/"logs/workflow_state.json"),"content":""},cwd=other)[0], 0)
+
+print("== log_prompt")
+rc, err, out = hook("log_prompt.py", None, None, event="UserPromptSubmit", extra={"prompt":"hello","prompt_id":"p-1"})
+recs = [json.loads(l) for l in (proj/"logs/user_prompts.jsonl").read_text().splitlines()]
+expect("prompt recorded with given prompt_id", (rc, recs[-1]["prompt_id"], recs[-1]["source"]), (0, "p-1", "user"))
+expect("stdout carries prompt_id for context", "p-1" in out, True)
+rc, err, out = hook("log_prompt.py", None, None, event="UserPromptSubmit", extra={"prompt":"<task-notification>done</task-notification>","prompt_id":"p-2"})
+recs = [json.loads(l) for l in (proj/"logs/user_prompts.jsonl").read_text().splitlines()]
+expect("task notification recorded as system", recs[-1]["source"], "system")
+rc, *_ = hook("log_prompt.py", None, None, cwd=other, event="UserPromptSubmit", extra={"prompt":"x","prompt_id":"p-3"})
+expect("non-project: nothing written", (rc, (other/"logs").exists()), (0, False))
+
+sys.path.insert(0, str(REPO/"scripts"))
+print("== state.py and check_stage.py")
+proj = Path(tempfile.mkdtemp(prefix="vds-m1-state-", dir=WORK))
+(proj/"logs").mkdir()
+shutil.copy(REPO/"templates/workflow_state.json", proj/"logs/workflow_state.json")
+def run2(script, *args):
+    r = subprocess.run([sys.executable, str(REPO/"scripts"/script), "--project", str(proj), *args], capture_output=True, text=True)
+    try: out = json.loads(r.stdout)
+    except Exception: out = r.stdout + r.stderr
+    return r.returncode, out
+def prompt(pid, text="ok", src=None):
+    inp = {"session_id":"s","cwd":str(proj),"hook_event_name":"UserPromptSubmit","prompt":text,"prompt_id":pid}
+    subprocess.run([PY, str(REPO/"hooks/log_prompt.py")], input=json.dumps(inp), capture_output=True, text=True, env=env)
+
+expect("state.py --help works", subprocess.run([sys.executable, str(REPO/"scripts/state.py"), "--help"], capture_output=True).returncode, 0)
+expect("check_stage.py --help works", subprocess.run([sys.executable, str(REPO/"scripts/check_stage.py"), "--help"], capture_output=True).returncode, 0)
+prompt("p-before", "start the analysis")
+rc, out = run2("state.py", "new-flow", "--entry", "A"); expect("new flow A", (rc, out["flow"], out["stage"]), (0, "a1", "0"))
+rc, out = run2("state.py", "new-flow", "--entry", "B"); expect("new flow B", (rc, out["flow"], out["stage"]), (0, "b1", "B1"))
+rc, out = run2("state.py", "new-flow", "--entry", "A", "--parent", "b1"); expect("child flow of b1", (rc, out["flow"], out["parent"]), (0, "a2", "b1"))
+rc, out = run2("state.py", "new-flow", "--entry", "A", "--parent", "a1"); expect("A cannot parent", rc, 1)
+rc, out = run2("state.py", "show"); expect("three flows coexist", sorted(out["flows"]), ["a1", "a2", "b1"])
+
+# Stage 0 (review point) with no rules registered and no confirmation: cannot advance.
+rc, out = run2("state.py", "advance", "--flow", "a1")
+expect("advance blocked without rules/confirmation", (rc, out["advanced"], out["stage"]), (1, False, "0"))
+print("   failures:", out["failures"])
+rc, out = run2("check_stage.py", "--flow", "a1"); expect("check_stage exit 1 on fail", (rc, out["passed"]), (1, False))
+d = json.loads((proj/"logs/workflow_state.json").read_text()); expect("state unchanged after failed advance", d["flows"]["a1"]["stage"], "0")
+
+# Confirmations
+rc, out = run2("state.py", "confirm", "--flow", "a1", "--prompt-id", "forged", "--decision", "ok"); expect("unrecorded prompt_id rejected", rc, 1); print("  ", out)
+rc, out = run2("state.py", "confirm", "--flow", "a1", "--prompt-id", "p-before", "--decision", "ok"); expect("prompt before stage start rejected", rc, 1); print("  ", out)
+prompt("p-sys", "<task-notification>agent done</task-notification>")
+rc, out = run2("state.py", "confirm", "--flow", "a1", "--prompt-id", "p-sys", "--decision", "ok"); expect("system prompt rejected", rc, 1); print("  ", out)
+prompt("p-yes", "the brief is fine, go on")
+rc, out = run2("state.py", "confirm", "--flow", "a1", "--prompt-id", "p-yes", "--decision", "approved brief"); expect("recorded user prompt accepted", rc, 0)
+rc, out = run2("state.py", "confirm", "--flow", "b1", "--prompt-id", "p-yes", "--decision", "x"); expect("b1 confirm with later prompt ok", rc, 0)
+rc, out = run2("state.py", "confirm", "--flow", "a2", "--prompt-id", "p-yes", "--decision", "x"); expect("a2 stage 0 is review: ok", rc, 0)
+
+# Missing artifact fails; passing path via an injected rule (framework test)
+(proj/"task_brief.md").write_text("x")
+rc, out = run2("state.py", "add-artifact", "--flow", "a1", "--path", str(proj/"task_brief.md")); expect("add artifact", rc, 0)
+rc, out = run2("state.py", "add-artifact", "--flow", "a1", "--path", str(proj/"nope.md")); expect("missing artifact rejected", rc, 1)
+import importlib, state, check_stage
+check_stage.rule("0")(lambda ctx: [] if ctx.path("task_brief.md").read_text() == "ok" else ["task_brief.md is incomplete"])
+r = check_stage.check(proj, "a1"); expect("registered rule fails", (r["passed"], r["failures"]), (False, ["task_brief.md is incomplete"]))
+(proj/"task_brief.md").write_text("ok")
+r = check_stage.check(proj, "a1"); expect("registered rule passes", r["passed"], True)
+os.remove(proj/"task_brief.md")
+r = check_stage.check(proj, "a1"); expect("deleted registered artifact fails", any("missing" in f for f in r["failures"]), True)
+(proj/"task_brief.md").write_text("ok")
+# advance in-process with the injected rule
+class A: flow="a1"
+out = state.cmd_advance(proj, A); expect("advance passes 0 -> 1", (out["advanced"], out["to"]), (True, "1"))
+out = state.cmd_advance(proj, A); expect("stage 1 has no rules: blocked", out["advanced"], False)
+# confirmation from stage 0 does not carry into stage 2
+check_stage.rule("1")(lambda ctx: [])
+check_stage.rule("2")(lambda ctx: [])
+out = state.cmd_advance(proj, A); expect("1 -> 2", out.get("to"), "2")
+out = state.cmd_advance(proj, A); expect("stage 2 review needs a new confirmation", out["advanced"], False); print("  ", out["failures"])
+rc, out = run2("state.py", "confirm", "--flow", "a1", "--prompt-id", "p-yes", "--decision", "reuse"); expect("old prompt cannot confirm stage 2", rc, 1)
+rc, out = run2("state.py", "set-route", "--flow", "a1", "--route", "tabular"); expect("route only in stage 3", rc, 1)
+d = json.loads((proj/"logs/workflow_state.json").read_text()); print("a1 history:", [h["stage"] for h in d["flows"]["a1"]["history"]])
+rc, out = run2("check_stage.py", "--list-rules"); expect("list rules", rc, 0); print("  ", out)
+
+print("FAILURES:", fails)
+if not fails and not args.keep and not args.work:
+    shutil.rmtree(WORK, ignore_errors=True)
+sys.exit(1 if fails else 0)

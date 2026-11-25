@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import sys
+import unicodedata
 from pathlib import Path
 
 PLUGIN_ROOT = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parent.parent)
@@ -34,17 +35,6 @@ def block(msg: str) -> None:
     sys.exit(2)
 
 
-def resolve(p: str, cwd: str) -> Path:
-    q = Path(os.path.expanduser(p))
-    if not q.is_absolute():
-        q = Path(cwd) / q
-    return Path(os.path.realpath(q))
-
-
-def under(p: Path, root: Path) -> bool:
-    return p == root or root in p.parents
-
-
 def evaluate_invocation(cmd: str, project: Path) -> str | None:
     """If `cmd` is a lone evaluate_holdout.py call, return its --flow value, else None."""
     if SHELL_META.search(cmd):
@@ -53,8 +43,8 @@ def evaluate_invocation(cmd: str, project: Path) -> str | None:
         argv = shlex.split(cmd)
     except ValueError:
         return None
-    target = Path(os.path.realpath(PLUGIN_ROOT / "scripts" / "evaluate_holdout.py"))
-    if len(argv) < 2 or Path(os.path.realpath(os.path.expanduser(argv[1]))) != target:
+    target = state.canon(PLUGIN_ROOT / "scripts" / "evaluate_holdout.py")
+    if len(argv) < 2 or state.canon(argv[1]) != target:
         return None
     if not Path(argv[0]).name.startswith("python"):
         return None
@@ -67,7 +57,7 @@ def evaluate_invocation(cmd: str, project: Path) -> str | None:
 
 
 def check_shell(cmd: str, project: Path) -> None:
-    if not HOLDOUT_WORD.search(cmd):
+    if not HOLDOUT_WORD.search(unicodedata.normalize("NFC", cmd)):
         return
     flow_id = evaluate_invocation(cmd, project)
     if flow_id is None:
@@ -84,20 +74,20 @@ def check_shell(cmd: str, project: Path) -> None:
         block(f"evaluate_holdout.py runs only in stage 7; flow {flow_id} is in stage {flow['stage']}")
 
 
-def check_paths(tool: str, ti: dict, cwd: str, holdout: Path) -> None:
+def check_paths(tool: str, ti: dict, cwd: str, holdout: str) -> None:
     for key in PATH_FIELDS:
         v = ti.get(key)
         if isinstance(v, str) and v:
-            p = resolve(v, cwd)
-            if under(p, holdout):
+            p = state.canon(v, cwd)
+            if state.is_under(p, holdout):
                 block(f"{tool} on {v} is inside data/holdout/; the holdout set is sealed until stage 7")
             # A content search rooted above the holdout set would read it.
-            if tool == "Grep" and under(holdout, p):
+            if tool == "Grep" and state.is_under(holdout, p):
                 block(f"Grep on {v} would search data/holdout/; pass a narrower path such as src/ or data/interim/")
-    if tool == "Grep" and not ti.get("path") and under(holdout, Path(os.path.realpath(cwd))):
+    if tool == "Grep" and not ti.get("path") and state.is_under(holdout, state.canon(cwd)):
         block("Grep without a path searches the whole project, including data/holdout/; pass a narrower path")
     pattern = ti.get("pattern") if tool == "Glob" else ti.get("glob") if tool == "Grep" else None
-    if isinstance(pattern, str) and HOLDOUT_WORD.search(pattern):
+    if isinstance(pattern, str) and HOLDOUT_WORD.search(unicodedata.normalize("NFC", pattern)):
         block(f"{tool} pattern {pattern!r} targets data/holdout/")
 
 
@@ -116,7 +106,7 @@ def decide(hook: dict, project: Path) -> None:
     tool = hook.get("tool_name", "")
     ti = hook.get("tool_input") or {}
     cwd = hook.get("cwd") or str(project)
-    holdout = Path(os.path.realpath(project / state.HOLDOUT_REL))
+    holdout = state.canon(project / state.HOLDOUT_REL)
     if tool in TEXT_TOOLS:
         return
     if tool in SHELL_TOOLS:
@@ -127,7 +117,7 @@ def decide(hook: dict, project: Path) -> None:
     if tool not in known:
         # Unknown tools, MCP tools included: any string naming the holdout set blocks.
         for s in strings(ti):
-            if HOLDOUT_WORD.search(s):
+            if HOLDOUT_WORD.search(unicodedata.normalize("NFC", s)):
                 block(f"{tool} input references the holdout set")
 
 

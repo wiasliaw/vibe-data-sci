@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import sys
+import unicodedata
 from pathlib import Path
 
 PLUGIN_ROOT = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parent.parent)
@@ -42,31 +43,28 @@ def block(msg: str) -> None:
     sys.exit(2)
 
 
-def is_settings_file(p: Path) -> bool:
-    return p.parent.name == ".claude" and p.name.startswith("settings") and p.suffix == ".json"
+def is_settings_file(p: str) -> bool:
+    parent, name = os.path.split(p)
+    return os.path.basename(parent) == ".claude" and name.startswith("settings") and name.endswith(".json")
 
 
 def check_file_tool(tool: str, ti: dict, cwd: str, project: Path) -> None:
     raw = ti.get("file_path") or ti.get("notebook_path")
     if not isinstance(raw, str) or not raw:
         return
-    p = Path(os.path.expanduser(raw))
-    if not p.is_absolute():
-        p = Path(cwd) / p
-    p = Path(os.path.realpath(p))
+    p = state.canon(raw, cwd)
     for rel in PROTECTED_LOGS:
-        if p == Path(os.path.realpath(project / rel)):
+        if p == state.canon(project / rel):
             how = "scripts/state.py" if rel == state.STATE_REL else "the plugin's hooks and scripts"
             block(f"{tool} on {rel} is not allowed; only {how} write this file")
     if is_settings_file(p):
         block(f"{tool} on {raw} is not allowed; the sandbox and hook settings are guard settings")
-    root = Path(os.path.realpath(PLUGIN_ROOT))
-    if p == root or root in p.parents:
+    if state.is_under(p, state.canon(PLUGIN_ROOT)):
         block(f"{tool} on {raw} is not allowed; the plugin directory is read-only during a run")
 
 
 def check_shell(cmd: str) -> None:
-    if not PROTECTED_NAMES.search(cmd):
+    if not PROTECTED_NAMES.search(unicodedata.normalize("NFC", cmd)):
         return
     harmless = re.sub(r"\s*(2>&1|[12]?>\s*/dev/null)", " ", cmd)
     if re.search(r">|\btee\b|`|\$\(", harmless):

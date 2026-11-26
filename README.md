@@ -2,7 +2,7 @@
 
 個人用的資料科學 agent 外掛（Claude Code plugin）。目標是自動完成資料分析與建模工作的 80-90%，人只在少數審核點做決定。
 
-流程由狀態檔與掛鉤（hook）控制：階段檢查沒過不能前進，審核點必須引用使用者的訊息才算確認，測試集只能評估一次。
+流程由狀態檔與掛鉤（hook）控制：階段檢查沒過不能前進，審核點必須引用使用者的訊息才算確認，測試集只經由一支評估腳本使用，且只評估一次。每條規則擋什麼、不擋什麼，見「防護」一節。
 
 ## 安裝
 
@@ -63,7 +63,9 @@ claude --plugin-dir <這個儲存庫的路徑>
 | 階段 7 之前不得讀取測試集 `data/holdout/` | 工具與殼層指令的直接存取（`guard_holdout.py`）。測試集只能經由 `evaluate_holdout.py` 評估一次，評估在 macOS `sandbox-exec` 中執行 `src/predict.py` | agent 寫的腳本在程式內讀取測試集 |
 | `data/raw/` 不得修改 | 檔案設為唯讀 | 改回寫入權限後的修改 |
 | SQL 只能是查詢 | `snapshot.py` 以唯讀模式連線；`guard_sql.py` 擋下指令中直接出現的非 `SELECT` 語句與資料庫命令列工具 | 資料庫帳號本身不是唯讀時，腳本在程式內執行的寫入 |
-| 階段檢查沒過不能前進 | `state.py` 前進前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入 | — |
+| 階段檢查沒過不能前進 | `state.py` 前進前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入 | agent 寫的腳本在程式內寫入 `logs/workflow_state.json` |
+| 測試集只評估一次 | `evaluate_holdout.py` 先寫存取紀錄，已有紀錄時拒絕；`guard_state.py` 擋下對 `logs/holdout_access.jsonl` 的直接寫入 | agent 寫的腳本在程式內刪改存取紀錄 |
+| 防護設定不得被改掉 | `guard_state.py` 擋下 `Edit`、`Write` 與殼層指令對 `.claude/settings*.json`、外掛目錄的直接寫入 | agent 寫的腳本在程式內寫入這些檔案 |
 | 審核點必須由使用者確認 | `log_prompt.py` 記錄使用者訊息；`state.py` 只接受引用已記錄訊息的確認 | agent 寫的腳本在程式內寫入 `logs/user_prompts.jsonl` |
 
 Claude Code 沙盒是關閉的（DECISIONS 106），因為沙盒內看不到 GPU。所以上表「不擋」欄的間接存取沒有作業系統層級的阻擋。
@@ -76,11 +78,14 @@ Claude Code 沙盒是關閉的（DECISIONS 106），因為沙盒內看不到 GPU
 - **雲端資料倉儲**：BigQuery、Snowflake、Redshift 的取數規則依官方文件寫成，未經實際連線驗證。
 - **API 來源**：取數規則依官方文件寫成，未經端到端驗證。
 - **Linux 上的測試集評估**：`evaluate_holdout.py` 在 Linux 用 `bwrap` 隔離，未經實測。
+- **超過 2 小時的過夜訓練**：評測在 `claude -p` 中執行，訓練時間短。過夜訓練的喚醒只在互動式對話中實測過一次（M0）。
+- **模型判定的評分**：`evals/rubric.md` 的 `judge` 檢查已實作規則，但沒有任務使用。
 
 其他限制：
 
 - **Apple Silicon 上的 TensorFlow 用 CPU**。`tensorflow-metal` 1.2.0 在圖模式下算出錯誤的結果。`probe_env.py` 只在 GPU 與 CPU 結果一致時才讓 TensorFlow 用 GPU（DECISIONS 111）。
 - **沙盒關閉**。見上一節「不擋」欄。
+- **神經網路訓練腳本沒有類別權重（class weight）選項**。`train_torch.py`、`train_tf.py` 不支援；類別加權只能用在 `train.py` 的 scikit-learn 模型（經由 `--params` 傳入 `class_weight`）。
 - **階段 7 只評估交叉驗證最佳的那一輪**。`evaluate_holdout.py` 沒有指定輪次的參數。基準模型分數最高時，測試集評估的是基準模型，神經網路或微調模型只有交叉驗證分數。
 - **部分門檻在評測資料上調整過**。真實資料上的表現要等真實任務加入評測集才知道。
 - **不做**：音訊模型（排在 1.1 版）、影像與文字從零設計架構、多人協作、模型部署。

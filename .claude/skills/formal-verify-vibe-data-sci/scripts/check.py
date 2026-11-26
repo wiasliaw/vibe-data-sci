@@ -426,6 +426,31 @@ joblib.dump({"model": m, "features": list("abcd"), "target": "label", "task_type
 (p / "logs/smoke_a1.json").write_text(json.dumps({"ok": True, "src_hashes": train.src_hashes(p)}))
 """
 
+# DECISIONS 134: an analysis flow picked in entry B recomputes an estimate on the confirmation set.
+ONCE_FIXTURE_ANALYSIS = r"""
+import json, sys, hashlib, numpy as np, pandas as pd
+from pathlib import Path
+p = Path(sys.argv[1])
+rng = np.random.default_rng(0)
+x = rng.normal(size=400)
+df = pd.DataFrame({"x": x, "spend": x + rng.normal(size=400)})
+for d in ("data/holdout/a1", "data/interim/a1", "src", "logs", "reports"):
+    (p / d).mkdir(parents=True, exist_ok=True)
+df.iloc[:300].to_parquet(p / "data/interim/a1/train.parquet", index=False)
+df.iloc[300:].to_parquet(p / "data/holdout/a1/test.parquet", index=False)
+h = hashlib.sha256((p / "data/holdout/a1/test.parquet").read_bytes()).hexdigest()
+(p / "data/holdout/a1/split.json").write_text(json.dumps({"train_file": "data/interim/a1/train.parquet", "test_sha256": h, "method": "parent_confirmation_set"}))
+(p / "src/analyze.py").write_text("import argparse, json, pandas as pd\nap=argparse.ArgumentParser()\nap.add_argument('--input'); ap.add_argument('--output')\na=ap.parse_args()\nd=pd.read_parquet(a.input)\njson.dump({'estimates': {'r': {'value': float(d.x.corr(d.spend)), 'n': len(d)}}}, open(a.output, 'w'))\n")
+"""
+ONCE_KINDS = {
+    "model": (ONCE_FIXTURE, None, "tabular",
+              {"goal": "g", "task_type": "binary", "target": "label", "positive_class": "yes", "metric": "roc_auc",
+               "direction": "max", "success_threshold": 0.7, "constraints": ["none"], "max_rounds": 10}),
+    "analysis": (ONCE_FIXTURE_ANALYSIS, "b1", "analysis",
+                 {"goal": "g", "task_type": "analysis", "target": "spend", "metric": None, "estimate": "r",
+                  "direction": "max", "success_threshold": 0.3, "constraints": ["none"], "max_rounds": 10}),
+}
+
 
 def check_once(data_python: str, procs: int, rounds: int, mutant: str | None, keep: bool) -> int:
     """Concurrent evaluate_holdout.py calls on one flow: at most one may use the test set.
@@ -449,18 +474,20 @@ def check_once(data_python: str, procs: int, rounds: int, mutant: str | None, ke
         script = patched_dir / "evaluate_holdout.py"
     violations = 0
     detail = []
-    for r in range(rounds):
-        project = work / f"p{r}"
+    for r, kind in [(r, k) for r in range(rounds) for k in ONCE_KINDS]:
+        fixture, parent, route, brief = ONCE_KINDS[kind]
+        project = work / f"p{r}-{kind}"
         (project / "logs").mkdir(parents=True)
         shutil.copy(REPO / "templates/workflow_state.json", project / "logs/workflow_state.json")
-        brief = {"goal": "g", "task_type": "binary", "target": "label", "positive_class": "yes", "metric": "roc_auc",
-                 "direction": "max", "success_threshold": 0.7, "constraints": ["none"], "max_rounds": 10}
         (project / "task_brief.md").write_text("<!-- vds-brief:begin -->\n```json\n" + json.dumps(brief) + "\n```\n<!-- vds-brief:end -->\n")
         st = json.loads((project / "logs/workflow_state.json").read_text())
-        st["flows"]["a1"] = {"entry": "A", "parent": None, "stage": "7", "route": "tabular", "artifacts": {}, "confirmations": [],
+        if parent:
+            st["flows"][parent] = {"entry": "B", "parent": None, "stage": "done", "route": None, "artifacts": {}, "confirmations": [],
+                                   "decisions": [], "history": []}
+        st["flows"]["a1"] = {"entry": "A", "parent": parent, "stage": "7", "route": route, "artifacts": {}, "confirmations": [],
                              "decisions": [], "history": [{"stage": "7", "entered_at": "1970"}]}
         (project / "logs/workflow_state.json").write_text(json.dumps(st))
-        fx = subprocess.run([data_python, "-c", ONCE_FIXTURE, str(project), str(REPO)], capture_output=True, text=True)
+        fx = subprocess.run([data_python, "-c", fixture, str(project), str(REPO)], capture_output=True, text=True)
         if fx.returncode:
             print("fixture failed:", fx.stderr[-800:])
             return 1
@@ -473,9 +500,9 @@ def check_once(data_python: str, procs: int, rounds: int, mutant: str | None, ke
         ok_runs = codes.count(0)
         bad = started != 1 or ok_runs != 1
         violations += bad
-        detail.append({"round": r, "exit_codes": codes, "started_records": started})
+        detail.append({"round": r, "kind": kind, "exit_codes": codes, "started_records": started})
         if bad:
-            print(f"VIOLATION once: round {r}: {started} 'started' records and {ok_runs} successful calls from {procs} concurrent callers")
+            print(f"VIOLATION once: round {r} ({kind}): {started} 'started' records and {ok_runs} successful calls from {procs} concurrent callers")
     print(json.dumps({"property": "once", "procs": procs, "rounds": rounds, "violations": violations, "detail": detail}))
     if not keep:
         shutil.rmtree(work, ignore_errors=True)

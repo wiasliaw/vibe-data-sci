@@ -29,6 +29,17 @@
 
 純分析路徑：管線只需要 `fit`；計算與比較的結果寫在 `reports/<流程>/analysis.md`（含估計值與信賴區間），不需要 `predict.py`、特徵清單與洩漏審查。
 
+入口 B 挑出的純分析子流程另寫 `src/analyze.py`（DECISIONS 134）。`evaluate_holdout.py` 在階段 7 用它在確認集上重算同一個估計值，所以 `analysis.md` 的數字也必須由它算出：
+
+```
+<py> src/analyze.py --input <含目標欄位的原始 parquet> --output <json>
+```
+
+- 輸出 `{"estimates": {"<名稱>": {"value": 數字, "ci_low": 數字或 null, "ci_high": 數字或 null, "n": 列數}}}`。任務說明的 `estimate` 必須是其中一個名稱。
+- 自己做清洗（可以呼叫 `src/pipeline.py` 的函式），不讀其他檔案，不寫檔案到 `--output` 以外的地方。理由：它在不能寫專案、沒有網路的沙盒中執行。
+- 隨機性（例如 bootstrap 信賴區間）用固定種子。
+- 先在開發集上執行：`<py> src/analyze.py --input data/interim/<流程>/train.parquet --output reports/<流程>/development_estimates.json`，把結果寫進 `analysis.md`。
+
 ## 檢查（`pipeline_reviewed`）
 
-`src/pipeline.py` 存在；`src/`、`notebooks/` 沒有 `holdout`；最近一次 smoke test 通過且 `src/` 之後沒改；清洗紀錄非空；特徵清單完整；洩漏審查結論為通過，且晚於 `src/` 與特徵清單的最後修改。
+`src/pipeline.py` 存在；入口 B 的純分析子流程有 `src/analyze.py`；`src/`、`notebooks/` 沒有 `holdout`；最近一次 smoke test 通過且 `src/` 之後沒改；清洗紀錄非空；特徵清單完整；洩漏審查結論為通過，且晚於 `src/` 與特徵清單的最後修改。

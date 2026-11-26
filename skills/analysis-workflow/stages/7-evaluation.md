@@ -10,7 +10,7 @@
    <py> ${CLAUDE_PLUGIN_ROOT}/scripts/evaluate_holdout.py --flow <流程>
    ```
 
-   它計算任務說明的主要指標與 `additional_metrics`，並在作業系統沙盒（`sandbox-exec`）中先用開發集試跑 `src/predict.py`，通過才讀測試集，然後寫 `logs/holdout_access.jsonl` 與 `reports/<流程>/test_metrics.json`。第二次呼叫一律拒絕。試跑失敗時測試集沒有被用到，修好 `src/predict.py` 再呼叫。純分析路徑沒有測試集，跳過這一步。
+   它計算任務說明的主要指標與 `additional_metrics`，並在作業系統沙盒（`sandbox-exec`）中先用開發集試跑 `src/predict.py`，通過才讀測試集，然後寫 `logs/holdout_access.jsonl` 與 `reports/<流程>/test_metrics.json`。第二次呼叫一律拒絕。試跑失敗時測試集沒有被用到，修好 `src/predict.py` 再呼叫。純分析路徑沒有測試集，跳過這一步。入口 B 挑出的純分析子流程例外（DECISIONS 134）：同一個指令在沙盒中對開發集試跑 `src/analyze.py`，再對確認集執行一次，依任務說明的 `estimate`、`direction`、`success_threshold` 判定發現是否確認；輸出同時列出開發集與確認集的估計值。
 2. 寫 `reports/<流程>/eval_report.md`（範本 `templates/eval_report.md`）。測試集的數字照抄 `evaluate_holdout.py` 的輸出，並與基準、交叉驗證、成功標準比較。神經網路與樹模型都有時並列比較（SPEC 8）。
 3. 把審查交給 `eval-reviewer` 子代理。它寫 `reports/<流程>/eval_review.md`，結論是下列三者之一：
    - `結論：通過`
@@ -22,4 +22,4 @@
 
 ## 檢查（`evaluated_once_and_reviewed`）
 
-`evaluate_holdout.py` 對這個流程剛好成功執行一次（純分析路徑必須為零次）；評估報告完整且寫出測試集的數值；評估審查結論為通過且晚於報告；有使用者確認。
+`evaluate_holdout.py` 對這個流程剛好成功執行一次（純分析路徑必須為零次；入口 B 的純分析子流程也是剛好一次）；評估報告完整且寫出測試集的數值；評估審查結論為通過且晚於報告；有使用者確認。

@@ -292,6 +292,64 @@ else:
     r = check_stage.check(dp, "a1"); fl = [x for x in r["failures"] if "review point" not in x]
     expect("stage 2 rules pass on a complete report (review confirmation still required)", fl, [])
 
+print("== analysis flows from entry B confirm on the confirmation set (DECISIONS 134)")
+import state as _state
+expect("child analysis flow keeps stage 4", _state.next_stage({"entry": "A", "stage": "3", "route": "analysis", "parent": "b1"}), "4")
+expect("child analysis flow skips stage 6", _state.next_stage({"entry": "A", "stage": "5", "route": "analysis", "parent": "b1"}), "7")
+expect("plain analysis flow still skips stage 4", _state.next_stage({"entry": "A", "stage": "3", "route": "analysis", "parent": None}), "5")
+if Path(DPY).exists():
+    ap_ = Path(tempfile.mkdtemp(prefix="vds-134-", dir=WORK))
+    subprocess.run(["python3", str(REPO/"scripts/probe_env.py"), "--python", DPY, "--project", str(ap_), "--write"], capture_output=True, text=True)
+    expect("scaffold the confirmation-path project", subprocess.run(["python3", str(REPO/"scripts/scaffold.py"), "--project", str(ap_)], capture_output=True, text=True).returncode, 0)
+    fx = r"""
+import json, sys, hashlib, numpy as np, pandas as pd
+from pathlib import Path
+p = Path(sys.argv[1]); rng = np.random.default_rng(0)
+x = rng.normal(size=1000); df = pd.DataFrame({"x": x, "spend": 2 * x + rng.normal(size=1000)})
+for d in ("data/holdout/b1", "data/interim/b1"): (p / d).mkdir(parents=True, exist_ok=True)
+df.iloc[:400].to_parquet(p / "data/interim/b1/scan.parquet", index=False)
+df.iloc[400:700].to_parquet(p / "data/interim/b1/replicate.parquet", index=False)
+df.iloc[700:].to_parquet(p / "data/holdout/b1/confirm.parquet", index=False)
+h = hashlib.sha256((p / "data/holdout/b1/confirm.parquet").read_bytes()).hexdigest()
+(p / "data/holdout/b1/exploration_split.json").write_text(json.dumps({"confirm_sha256": h, "seed": 0}))
+(p / "src/analyze.py").write_text("import argparse, json, pandas as pd\nap=argparse.ArgumentParser()\nap.add_argument('--input'); ap.add_argument('--output')\na=ap.parse_args()\nd=pd.read_parquet(a.input)\nr=float(d['x'].corr(d['spend'], method='spearman'))\njson.dump({'estimates': {'spearman_x': {'value': r, 'ci_low': None, 'ci_high': None, 'n': len(d)}}}, open(a.output,'w'))\n")
+"""
+    expect("fixture for the confirmation path", subprocess.run([DPY, "-c", fx, str(ap_)], capture_output=True, text=True).returncode, 0)
+    sf = ap_/"logs/workflow_state.json"; d = json.loads(sf.read_text())
+    flow = lambda st, route, parent: {"entry": "A", "parent": parent, "stage": st, "route": route, "artifacts": {}, "confirmations": [], "decisions": [], "history": [{"stage": st, "entered_at": "1970-01-01T00:00:00+00:00"}]}
+    d["flows"] = {"b1": {"entry": "B", "parent": None, "stage": "done", "route": None, "artifacts": {}, "confirmations": [], "decisions": [], "history": []},
+                  "a1": flow("4", "analysis", "b1"), "a2": flow("7", "analysis", "b1"), "a3": flow("7", "analysis", None), "a4": flow("0", None, "b1")}
+    sf.write_text(json.dumps(d))
+    def brief(fid, **kw):
+        b = {"goal": "g", "task_type": "analysis", "target": "spend", "metric": None, "constraints": ["none"], "max_rounds": 10, **kw}
+        (ap_/f"task_brief_{fid}.md").write_text("<!-- vds-brief:begin -->\n```json\n" + json.dumps(b) + "\n```\n<!-- vds-brief:end -->\n")
+    for f_ in ("a1", "a2"): brief(f_, estimate="spearman_x", direction="max", success_threshold=0.5)
+    brief("a3"); brief("a4")
+    r = subprocess.run([DPY, str(REPO/"skills/model-training/scripts/split.py"), "--project", str(ap_), "--flow", "a1", "--from-parent"], capture_output=True, text=True)
+    expect("child analysis flow splits on the parent's confirmation set", (r.returncode, json.loads(r.stdout).get("method")), (0, "parent_confirmation_set"))
+    d = json.loads(sf.read_text()); d["flows"]["a1"]["stage"] = "7"; d["flows"]["a1"]["history"].append({"stage": "7", "entered_at": "1970-01-01T00:00:01+00:00"}); sf.write_text(json.dumps(d))
+    ev = lambda f_: subprocess.run([DPY, str(REPO/"scripts/evaluate_holdout.py"), "--project", str(ap_), "--flow", f_], capture_output=True, text=True)
+    r = ev("a1"); o = json.loads(r.stdout)
+    expect("evaluate_holdout recomputes the estimate on the confirmation set",
+           (r.returncode, o.get("status"), o.get("metric"), o.get("rows"), o.get("meets_success"), "value" in (o.get("development") or {})),
+           (0, "ok", "spearman_x", 300, True, True))
+    expect("the confirmation set is used once", ev("a1").returncode, 1)
+    r = ev("a3"); expect("an analysis flow without a parent has no test set", (r.returncode, "no test set" in r.stdout), (1, True))
+    importlib.reload(check_stage)
+    f7 = lambda f_: check_stage.check(ap_, f_)["failures"]
+    expect("stage 7 of an evaluated child analysis flow sees its one evaluation", any("evaluate_holdout.py run" in x for x in f7("a1")), False)
+    expect("stage 7 of a child analysis flow needs one evaluation", any("expected exactly one evaluate_holdout.py run" in x for x in f7("a2")), True)
+    expect("stage 7 of a plain analysis flow needs zero evaluations", any("evaluate_holdout.py run" in x or "must not touch" in x for x in f7("a3")), False)
+    subprocess.run(["python3", str(REPO/"scripts/state.py"), "--project", str(ap_), "add-artifact", "--flow", "a4", "--path", str(ap_/"task_brief_a4.md")], capture_output=True, text=True)
+    expect("stage 0 of a child analysis flow needs an estimate", any(x.startswith("estimate is empty") for x in f7("a4")), True)
+    (ap_/"src/analyze.py").write_text("import sys; sys.exit('broken')\n")
+    d = json.loads(sf.read_text()); d["flows"]["a5"] = flow("7", "analysis", "b1"); sf.write_text(json.dumps(d)); brief("a5", estimate="spearman_x", direction="max", success_threshold=0.5)
+    shutil.copytree(ap_/"data/holdout/a1", ap_/"data/holdout/a5"); shutil.copy(ap_/"data/interim/a1/train.parquet", ap_/"data/interim/a5_train.parquet")
+    sp = json.loads((ap_/"data/holdout/a5/split.json").read_text()); sp["train_file"] = "data/interim/a5_train.parquet"
+    os.chmod(ap_/"data/holdout/a5/split.json", 0o644); (ap_/"data/holdout/a5/split.json").write_text(json.dumps(sp))
+    r = ev("a5"); recs = [json.loads(l) for l in (ap_/"logs/holdout_access.jsonl").read_text().splitlines() if l.strip()]
+    expect("a failing src/analyze.py is caught on development rows; no access recorded", (r.returncode, "preflight" in r.stdout, any(x["flow"] == "a5" for x in recs)), (1, True, False))
+
 print("FAILURES:", fails)
 if not fails and not args.keep and not args.work:
     shutil.rmtree(WORK, ignore_errors=True)

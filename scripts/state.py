@@ -40,6 +40,19 @@ ROUTE_SKIPS: dict[str, set[str]] = {
     # SPEC 5: pure analysis goes cleaning -> computation -> stage 7. No holdout set, no modeling loop.
     "analysis": {"4", "6"},
 }
+# A flow picked in entry B tests on the parent's confirmation set, so it keeps stage 4 (DECISIONS 134).
+CHILD_ROUTE_SKIPS: dict[str, set[str]] = {"analysis": {"6"}}
+
+
+def route_skips(flow: dict) -> set[str]:
+    table = CHILD_ROUTE_SKIPS if flow.get("parent") else {}
+    route = flow.get("route") or ""
+    return table.get(route, ROUTE_SKIPS.get(route, set()))
+
+
+def confirms_on_parent(flow: dict) -> bool:
+    """An analysis flow picked in entry B: it recomputes its estimate on the confirmation set (DECISIONS 134)."""
+    return flow.get("route") == "analysis" and bool(flow.get("parent"))
 
 # Prompts that Claude Code submits on its own, not typed by the user.
 # UserPromptSubmit also fires for these (hooks reference, "UserPromptSubmit").
@@ -185,7 +198,7 @@ def stage_entered_at(flow: dict) -> str | None:
 
 def next_stage(flow: dict) -> str:
     order = STAGES[flow["entry"]]
-    skips = ROUTE_SKIPS.get(flow.get("route") or "", set())
+    skips = route_skips(flow)
     i = order.index(flow["stage"])
     for s in order[i + 1:]:
         if s not in skips:

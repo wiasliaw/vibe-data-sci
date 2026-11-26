@@ -27,7 +27,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py show
 | 7 評估與解讀 | `stages/7-evaluation.md` | 是 |
 | 8 交付 | `stages/8-delivery.md` | 否 |
 
-進入一個階段時才讀它的附檔。純分析路徑跳過階段 4 與 6（`state.py` 自動處理）。
+進入一個階段時才讀它的附檔。純分析路徑跳過階段 4 與 6；入口 B 挑出的純分析子流程只跳過階段 6，在確認集上確認（DECISIONS 134）。`state.py` 自動處理。
 
 ## 推進
 

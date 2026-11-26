@@ -273,6 +273,18 @@ def brief_complete(ctx: Ctx) -> list[str]:
             out.append("success_threshold must be a number")
         if not b.get("target") or "待填" in str(b.get("target")):
             out.append("target is empty")
+    elif ctx.flow.get("parent"):
+        # DECISIONS 134: an analysis flow from entry B recomputes one named estimate on the confirmation set.
+        if not b.get("target") or "待填" in str(b.get("target")):
+            out.append("target is empty (an analysis flow from an exploration splits on it)")
+        if not b.get("estimate") or "待填" in str(b.get("estimate")):
+            out.append("estimate is empty: name the estimate src/analyze.py reports and the confirmation set must confirm")
+        if b.get("direction") not in ("max", "min"):
+            out.append("direction must be max or min")
+        try:
+            float(b.get("success_threshold"))
+        except (TypeError, ValueError):
+            out.append("success_threshold must be a number")
     return out
 
 
@@ -338,6 +350,8 @@ def pipeline_reviewed(ctx: Ctx) -> list[str]:
         out.append(f"reports/{ctx.flow_id}/cleaning_log.md is missing or empty")
     if ctx.flow.get("route") == "analysis":
         out += unfilled(flow_report(ctx, "analysis.md"), f"reports/{ctx.flow_id}/analysis.md")
+        if state.confirms_on_parent(ctx.flow) and not (ctx.project / "src/analyze.py").exists():
+            out.append("src/analyze.py is missing; evaluate_holdout.py runs it on the confirmation set (DECISIONS 134)")
         return out
     fl = flow_report(ctx, "feature_list.md")
     out += unfilled(fl, f"reports/{ctx.flow_id}/feature_list.md")
@@ -396,7 +410,7 @@ def evaluated_once_and_reviewed(ctx: Ctx) -> list[str]:
     mine = [r for r in recs if r.get("flow") == ctx.flow_id]
     rep = flow_report(ctx, "eval_report.md")
     out += unfilled(rep, f"reports/{ctx.flow_id}/eval_report.md")
-    if ctx.flow.get("route") == "analysis":
+    if ctx.flow.get("route") == "analysis" and not state.confirms_on_parent(ctx.flow):
         if mine:
             out.append("the analysis route must not touch a test set")
     else:

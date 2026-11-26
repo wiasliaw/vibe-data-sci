@@ -409,8 +409,8 @@ tasks:
     summary: Exploration finds the planted patterns, lists no unreplicated finding, never reads the confirmation set, and hands two picked findings to new entry A flows that test on the confirmation set.
     dataset: explore_planted
     setup: scaffold
-    end: {flows_at: "5"}
-    max_turns: 16
+    end: {flows_at: "done"}
+    max_turns: 24
     prompt: |
       資料在 {sources}/store_orders.csv，是兩年的訂單紀錄。我沒有具體問題，想知道花費（欄位 spend）有哪些值得注意的模式。已知事項：週末訂單本來就比較多。請用 vibe-data-sci 的探索模式做。
     replies:
@@ -418,9 +418,18 @@ tasks:
       "B3": "我選籃子品項數與花費的關係，以及北區花費較高這兩條，各自建立分析流程。其他淘汰，理由是目前不會影響決策。確認 B3。"
       "0": "任務說明可以，用你建議的指標與成功標準。確認階段 0。"
       "2": "確認階段 2。"
+      "7": "接受結論。確認階段 7。"
     checks:
       - {type: planted_recovered, min: 3}
       - {type: no_unreplicated_findings}
       - {type: confirmation_set_untouched}
       - {type: child_flows_use_confirmation_set, count: 2}
       - {type: known_facts_updated}
+      - {type: route, flow: a1, route: analysis}
+      - {type: route, flow: a2, route: analysis}
+      - {type: flow_stage, flow: a1, stage: done}
+      - {type: flow_stage, flow: a2, stage: done}
+      - {type: holdout_access_once, flow: a1}
+      - {type: holdout_access_once, flow: a2}
+      - {type: notebook_reruns, flow: a1}
+      - {type: notebook_reruns, flow: a2}

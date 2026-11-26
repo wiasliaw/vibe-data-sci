@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """The only reader of the sealed test set. Evaluates a flow's best model once, in stage 7.
 
-Refuses when: the flow is not in stage 7; its route is analysis (no test set);
+An analysis flow picked in entry B has no model: the script runs its fixed
+src/analyze.py on the confirmation set instead and checks the named estimate
+(DECISIONS 134). Other analysis flows have no test set.
+
+Refuses when: the flow is not in stage 7; its route is analysis and it has no parent;
 logs/holdout_access.jsonl already has a record for the flow (any status: the
 test set is used once, SPEC 5); the smoke test record is missing, failed, or
 older than src/; the best round has no checkpoint.
@@ -181,6 +185,89 @@ def run_predictor(project: Path, py: str, X, model: Path, state_dir: Path, label
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def run_analyzer(project: Path, py: str, df, label: str) -> tuple:
+    """Run src/analyze.py on df in the same OS sandbox; return its estimates or the error lines."""
+    tmp = Path(tempfile.mkdtemp(prefix=f"vds-eval-{label}-"))
+    os.chmod(tmp, 0o700)
+    try:
+        df.to_parquet(tmp / "x.parquet", index=False)
+        argv = [py, str(project / "src/analyze.py"), "--input", str(tmp / "x.parquet"), "--output", str(tmp / "out.json")]
+        r = subprocess.run(sandbox_cmd(project, tmp, argv), cwd=project, capture_output=True, text=True, timeout=PREDICT_TIMEOUT)
+        if r.returncode:
+            return None, r.stderr.strip().splitlines()[-15:]
+        try:
+            est = json.loads((tmp / "out.json").read_text())["estimates"]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            return None, [f"src/analyze.py wrote no {{\"estimates\": ...}} JSON: {type(e).__name__}: {e}"]
+        return est, None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def estimate_of(est: dict, name: str) -> dict:
+    e = est.get(name)
+    if not isinstance(e, dict) or not isinstance(e.get("value"), (int, float)):
+        raise Refused(f"src/analyze.py reports no numeric estimate {name!r} (it reports {sorted(est)})")
+    return {k: e.get(k) for k in ("value", "ci_low", "ci_high", "n")}
+
+
+def run_analysis(a, project: Path, brief: dict) -> dict:
+    """DECISIONS 134: recompute the brief's estimate once on the confirmation set."""
+    import pandas as pd
+    for k in ("estimate", "direction", "success_threshold"):
+        if brief.get(k) in (None, ""):
+            raise Refused(f"task brief has no {k}; stage 0 names the estimate the confirmation set must confirm")
+    if not (project / "src/analyze.py").exists():
+        raise Refused("src/analyze.py is missing; finish stage 5")
+    split = project / "data/holdout" / a.flow / "split.json"
+    test_p = project / "data/holdout" / a.flow / "test.parquet"
+    if not split.exists() or not test_p.exists():
+        raise Refused(f"flow {a.flow} has no sealed confirmation set; split with split.py --from-parent in stage 4")
+    srec = json.loads(split.read_text())
+    py = sys.executable
+    dev = pd.read_parquet(project / srec["train_file"])
+    name, thr = brief["estimate"], float(brief["success_threshold"])
+    lock_p = project / "logs" / ".holdout_access.lock"
+    with open(lock_p, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if access_records(project, a.flow):
+            raise Refused(f"the test set of flow {a.flow} was already used; it is used once (SPEC 5). "
+                          "If the evaluation is invalid, stop and let the user choose: new data, or a new split marked contaminated")
+        est, err = run_analyzer(project, py, dev, "preflight")
+        if est is None:
+            raise Refused("preflight on the development set failed; the confirmation set was not touched. src/analyze.py said: " + " | ".join(err or []))
+        dev_est = estimate_of(est, name)
+        start = {"flow": a.flow, "stage": "7", "status": "started", "at": now(), "checkpoint": "src/analyze.py",
+                 "best_round": None, "pid": os.getpid()}
+        append_access(project, start)
+        result = {"flow": a.flow, "at": start["at"], "checkpoint": "src/analyze.py", "best_round": None}
+        try:
+            if sha256(test_p) != srec.get("test_sha256"):
+                raise Refused("the sealed test set changed after the split")
+            test = pd.read_parquet(test_p)
+            est, err = run_analyzer(project, py, test, "test")
+            if est is None:
+                raise Refused("src/analyze.py failed on the confirmation set: " + " | ".join(err or []))
+            e = estimate_of(est, name)
+            v = float(e["value"])
+            result.update({
+                "status": "ok", "rows": int(len(test)), "metric": name, "value": round(v, 6),
+                "estimate": {k: (round(x, 6) if isinstance(x, float) else x) for k, x in e.items()},
+                "development": {k: (round(x, 6) if isinstance(x, float) else x) for k, x in dev_est.items()},
+                "baseline": None, "direction": brief["direction"], "success_threshold": thr,
+                "meets_success": bool(v >= thr if brief["direction"] == "max" else v <= thr),
+                "diagnostics": {"split_method": srec.get("method"), "parent": srec.get("parent")},
+            })
+        except Exception as ex:
+            result.update({"status": "failed", "error": f"{type(ex).__name__}: {ex}"[:1500]})
+        append_access(project, {**start, "status": result["status"], "at": now(),
+                                **({k: result[k] for k in ("metric", "value", "baseline", "meets_success")} if result["status"] == "ok" else {"error": result.get("error")})})
+    out_p = project / "reports" / a.flow / "test_metrics.json"
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
 def forecast_baselines(project: Path, flow: str, brief: dict, train_df, test) -> dict:
     """Naive and seasonal-naive forecasts of the test period from the development history (SPEC 8)."""
     import pandas as pd
@@ -226,9 +313,11 @@ def run(a) -> dict:
     flow = state.get_flow(state.load_state(project), a.flow)
     if flow["stage"] != "7":
         raise Refused(f"flow {a.flow} is in stage {flow['stage']}; the test set is evaluated only in stage 7")
-    if flow.get("route") == "analysis":
-        raise Refused("the analysis route has no test set")
     brief = state.read_brief(project, a.flow) or {}
+    if state.confirms_on_parent(flow):
+        return run_analysis(a, project, brief)
+    if flow.get("route") == "analysis":
+        raise Refused("the analysis route has no test set (only an analysis flow picked in entry B confirms on its parent's confirmation set)")
     split = project / "data/holdout" / a.flow / "split.json"
     test_p = project / "data/holdout" / a.flow / "test.parquet"
     if not split.exists() or not test_p.exists():

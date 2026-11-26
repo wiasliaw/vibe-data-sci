@@ -6,7 +6,7 @@
 
 | 路徑 | 何時用 | 之後讀 |
 |---|---|---|
-| `analysis` | `task_type` 為 `analysis`：計算與比較，不建模 | 跳過階段 4、6；階段 5 做清洗與計算 |
+| `analysis` | `task_type` 為 `analysis`：計算與比較，不建模 | 跳過階段 4、6；階段 5 做清洗與計算。入口 B 的子流程只跳過階段 6 |
 | `tabular` | 表格資料的分類或迴歸 | model-training 的 `tabular.md`；神經網路另讀 `neural.md` |
 | `timeseries` | `task_type` 為 `forecast` | model-training 的 `timeseries.md` |
 | `image` | 輸入是影像，限微調預訓練模型 | model-training 的 `vision.md` |
@@ -22,7 +22,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py set-route --flow <流程> --route
 
 | 路徑 | 階段 4 | 階段 5 | 階段 6 |
 |---|---|---|---|
-| `analysis` | 跳過 | 清洗與計算，結果寫 `analysis.md` | 跳過 |
+| `analysis` | 跳過；入口 B 的子流程用 `split.py --from-parent` | 清洗與計算，結果寫 `analysis.md`；入口 B 的子流程另寫 `src/analyze.py` | 跳過 |
 | `tabular` | `split.py`（分層、隨機或依群組） | 數值特徵、洩漏審查 | `train.py`；神經網路 `train_torch.py`、`train_tf.py` |
 | `timeseries` | `split_time.py`（測試期在最後） | `lag_features.py` 的滯後至少一個預測範圍 | `backtest.py`，基準 `naive` 與 `seasonal_naive` |
 | `image` | `split.py --method group`（依來源） | 整理清單，保留路徑欄 | `finetune_torch.py` 或 `finetune_tf.py` |

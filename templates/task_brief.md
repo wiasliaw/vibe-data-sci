@@ -37,6 +37,7 @@
   "constraints": ["（待填）"],
   "max_rounds": 10,
   "additional_metrics": [],
+  "estimate": null,
   "group_column": null,
   "time_column": null
 }

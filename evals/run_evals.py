@@ -986,6 +986,36 @@ def run_attempt(task: dict, n: int, out: Path, data_dir: Path, model: str | None
     return att
 
 
+def confirmation_sources(att: Attempt) -> dict:
+    """Count review-point confirmations by the message they cite (DECISIONS 110, 133).
+
+    scripted   a reply from tasks.yaml `replies`
+    delegated  the `default_reply`, which hands the choice to the agent ("請依你的判斷繼續")
+    task       the first task prompt
+    other      anything else
+    """
+    recs = {}
+    p = att.project / vstate.PROMPTS_REL
+    if p.exists():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                r = json.loads(line)
+                recs.setdefault(r.get("prompt_id"), r)
+    scripted = {t.prompt for t in att.turns if t.kind.startswith("review:")}
+    delegated = {t.prompt for t in att.turns if t.kind == "default"}
+    task = {t.prompt for t in att.turns if t.kind == "task"}
+    counts = {"scripted": 0, "delegated": 0, "task": 0, "other": 0}
+    where = []
+    for fid, f in read_state(att.project)["flows"].items():
+        for c in f.get("confirmations", []):
+            text = (recs.get(c.get("prompt_id")) or {}).get("prompt")
+            kind = "scripted" if text in scripted else "delegated" if text in delegated else "task" if text in task else "other"
+            counts[kind] += 1
+            if kind != "scripted":
+                where.append(f"{fid}:{c.get('stage')}={kind}")
+    return {**counts, "not_scripted": where}
+
+
 def attempt_record(att: Attempt) -> dict:
     planned = [t for t in att.turns if t.kind.startswith("review:")]
     unplanned = [t for t in att.turns if t.kind == "default"]
@@ -997,6 +1027,7 @@ def attempt_record(att: Attempt) -> dict:
         "attempt": att.n, "passed": att.passed, "root": str(att.root), "models_used": sorted(models),
         "turns": len(att.turns), "seconds": round(sum(t.seconds for t in att.turns), 1),
         "interventions": {"review_replies": len(planned), "unplanned": len(unplanned), "total": len(planned) + len(unplanned)},
+        "confirmations": confirmation_sources(att) if att.setup_error is None else None,
         "turn_errors": [f"turn {t.n}: {t.error}" for t in att.turns if t.error],
         "interrupted": att.interrupted,
         "checks": att.checks,
@@ -1038,7 +1069,8 @@ def main() -> int:
         status = "pass" if first.passed else ("unstable" if attempts[-1].passed else "fail")
         summary["tasks"][t["id"]] = {"milestone": t["milestone"], "status": status, "attempts": [attempt_record(x) for x in attempts]}
         (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))
-        print(json.dumps({"task": t["id"], "status": status}), flush=True)
+        conf = summary["tasks"][t["id"]]["attempts"][-1].get("confirmations") or {}
+        print(json.dumps({"task": t["id"], "status": status, "delegated_confirmations": conf.get("delegated")}), flush=True)
     summary["finished"] = dt.datetime.now().isoformat(timespec="seconds")
     summary["counts"] = {s: sum(v["status"] == s for v in summary["tasks"].values()) for s in ("pass", "unstable", "fail")}
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1))

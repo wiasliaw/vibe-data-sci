@@ -484,12 +484,18 @@ stage("8")
 rc, rec, r = ex("notebooks/a1.py"); results["nb"] = rc
 sp(REPO/"scripts/state.py", "--project", X, "add-artifact", "--flow", "a1", "--path", "notebooks/a1.ipynb")
 results["stage8_failures"] = [f for f in check_stage.check(X, "a1")["failures"] if "notebook" in f or "a1.py" in f or "ipynb" in f]
+sp(REPO/"scripts/state.py", "--project", X, "new-flow", "--entry", "A", "--flow", "a2")
+d = json.loads((X/"logs/workflow_state.json").read_text())
+d["flows"]["a2"].update(stage="5", route="analysis"); d["flows"]["a2"].setdefault("artifacts", {})["1"] = ["data/raw/s.parquet"]
+(X/"logs/workflow_state.json").write_text(json.dumps(d))
+r = subprocess.run([DPY, RUN, "--project", X, "--flow", "a2", T/"smoke_test.py"], capture_output=True, text=True, env=env, cwd=X)
+results["analysis_smoke_on_snapshot"] = r.returncode
 rc, rec, r = ex("--timeout", "2", "-c", "import time; time.sleep(60)")
 results["timeout_recorded"] = (rc != 0, (rec or {}).get("exit_code"))
 for k, want in [("direct_train_refused", True), ("fit", 0), ("smoke", 0), ("r1", 0), ("r2", 0), ("r3_torch", 0), ("torch_progress", True),
                 ("rounds", [1, 2, 3]), ("stage6_failures", ["no stop condition holds yet (success, two rounds without improvement, or max_rounds)"]),
                 ("tampered_checkpoint_refused", (1, True, False)), ("eval", (0, "ok", None)), ("nb", 0), ("stage8_failures", []),
-                ("timeout_recorded", (True, -15))]:
+                ("timeout_recorded", (True, -15)), ("analysis_smoke_on_snapshot", 0)]:
     got = results.get(k)
     expect(f"e2e {k}", tuple(got) if isinstance(got, tuple) else got, want)
 

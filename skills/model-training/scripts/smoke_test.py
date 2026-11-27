@@ -13,7 +13,8 @@ the development set:
       writes PRED with one row per input row: a `prediction` column, and for
       roc_auc one `proba_<class>` column per class
 
-Steps: sample --rows rows of data/interim/<flow>/train.parquet; fit the
+Steps: sample --rows rows of data/interim/<flow>/train.parquet (for a flow that
+skips stage 4, its stage 1 snapshot); fit the
 pipeline; train a dummy model with train.py --smoke; transform and predict the
 sample without its target; check row counts, columns and numeric types.
 Writes smoke.json in the run dir with the result and a hash of every file in src/.
@@ -70,7 +71,16 @@ def run(a) -> dict:
         if not (project / f).exists():
             log.append({"step": "contract", "error": f"{f} is missing"})
             return rec
-    dev = project / "data/interim" / a.flow / "train.parquet"
+    if "4" in state.route_skips(flow):
+        # No split for this flow (analysis route without a parent): the development data is its stage 1 snapshot
+        # (DECISIONS 148). The sandbox cannot write data/interim/, so nothing else could provide the file.
+        snaps = [x for x in (flow.get("artifacts") or {}).get("1", []) if x.startswith("data/raw/") and x.endswith(".parquet")]
+        if not snaps:
+            log.append({"step": "contract", "error": "no data/raw/<name>.parquet snapshot registered in stage 1"})
+            return rec
+        dev = project / snaps[0]
+    else:
+        dev = project / "data/interim" / a.flow / "train.parquet"
     if not dev.exists():
         log.append({"step": "contract", "error": f"{dev.relative_to(project)} is missing; split.py writes it in stage 4"})
         return rec

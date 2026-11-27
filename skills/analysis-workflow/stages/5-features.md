@@ -27,7 +27,7 @@
 6. 把洩漏審查交給 `leakage-reviewer` 子代理，告訴它流程編號。它寫 `reports/<流程>/leakage_review.md`，第一行結論是「結論：通過」或「結論：不通過」。不通過就照它的理由修改，重跑第 3、4 步，再審一次。理由：由沒看過製作過程的代理來審，才抓得到自己看不見的洩漏。
 7. 登記產出並 `advance`。
 
-純分析路徑：管線只需要 `fit`；計算與比較寫成 `src/` 的程式並經由執行器執行，結果寫在 `reports/<流程>/analysis.md`（含估計值、信賴區間與產生它的 `run_id`），不需要 `predict.py`、特徵清單與洩漏審查。
+純分析路徑：管線只需要 `fit`；沒有階段 4 的流程沒有 `data/interim/<流程>/train.parquet`，開發資料就是階段 1 登記的快照 `data/raw/<名稱>.parquet`，smoke test 也從它取樣（DECISIONS 148）；計算與比較寫成 `src/` 的程式並經由執行器執行，結果寫在 `reports/<流程>/analysis.md`（含估計值、信賴區間與產生它的 `run_id`），不需要 `predict.py`、特徵清單與洩漏審查。
 
 入口 B 挑出的純分析子流程另寫 `src/analyze.py`（DECISIONS 134）。`evaluate_holdout.py` 在階段 7 用它在確認集上重算同一個估計值，所以 `analysis.md` 的數字也必須由它算出：
 

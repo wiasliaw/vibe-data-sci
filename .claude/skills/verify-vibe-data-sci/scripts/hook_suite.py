@@ -148,6 +148,17 @@ expect("cd then cat of the access log allowed", hook("guard_state.py","Bash",{"c
 expect("cd then python on the state file blocked", hook("guard_state.py","Bash",{"command":"cd /tmp/p; python3 -c 'open(\"logs/workflow_state.json\",\"w\")'"})[0], 2)
 expect("main agent Write other report allowed", hook("guard_state.py","Write",{"file_path":str(proj/"reports/a1/eval_report.md"),"content":"x"})[0], 0)
 expect("non-project allowed", hook("guard_state.py","Write",{"file_path":str(other/"logs/workflow_state.json"),"content":""},cwd=other)[0], 0)
+# DECISIONS 153: no .py files outside the project, whatever the file tool or the spelling.
+for tool, ti, want in [
+    ("Write", {"file_path":"/tmp/vds-x.py","content":"print(1)"}, 2),
+    ("Write", {"file_path":"/private/tmp/vds-x.PY","content":"print(1)"}, 2),
+    ("Edit", {"file_path":str(Path(tempfile.gettempdir())/"vds-x.py"),"old_string":"a","new_string":"b"}, 2),
+    ("MultiEdit", {"file_path":str(Path.home()/"vds-x.py"),"edits":[]}, 2),
+    ("NotebookEdit", {"notebook_path":"../vds-x.py","new_source":"x"}, 2),
+    ("Write", {"file_path":"/tmp/vds-x.txt","content":"x"}, 0),
+    ("Write", {"file_path":str(proj/"tmp/draft.py"),"content":"print(1)"}, 0),
+]:
+    expect(f"guard_state {tool} {ti.get('file_path') or ti.get('notebook_path')}", hook("guard_state.py", tool, ti)[0], want)
 
 print("== log_prompt")
 rc, err, out = hook("log_prompt.py", None, None, event="UserPromptSubmit", extra={"prompt":"hello","prompt_id":"p-1"})

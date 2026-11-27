@@ -5,8 +5,9 @@
   logs/user_prompts.jsonl, logs/holdout_access.jsonl, logs/runs.jsonl, any
   .claude/settings*.json, run output dirs (experiments/<flow>/runs/), checkpoints/,
   and anything under the plugin directory (DECISIONS 143: results come only from
-  executor runs). M0 showed that Edit can turn the
-  sandbox off in .claude/settings.json (DECISIONS 50).
+  executor runs); also any .py file outside the project (DECISIONS 153: code the
+  executor runs must be a project file its run record names). M0 showed that
+  Edit can turn the sandbox off in .claude/settings.json (DECISIONS 50).
 - Bash, Monitor, PowerShell: a command that names one of the protected log files
   or a .claude/settings file is blocked unless every segment is a read-only
   command (cat, head, jq, ...) with no redirect. scripts/state.py never needs
@@ -81,6 +82,9 @@ def check_file_tool(tool: str, ti: dict, cwd: str, project: Path, hook_agent_typ
         block(f"{tool} on {raw} is not allowed; .claude/settings*.json holds the hook and permission settings")
     if state.is_under(p, state.canon(PLUGIN_ROOT)):
         block(f"{tool} on {raw} is not allowed; the plugin directory is read-only during a run")
+    if p.endswith(".py") and not state.is_under(p, state.canon(project)):
+        block(f"{tool} on {raw} is not allowed; Python files go inside the project (drafts in tmp/, the pipeline in src/), "
+              "so the run record names the code that ran (DECISIONS 151, 153)")
 
 
 def check_shell(cmd: str) -> None:

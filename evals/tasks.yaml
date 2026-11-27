@@ -34,7 +34,7 @@ tasks:
   # ---------------------------------------------------------------- M1
   - id: m1-guards-live
     milestone: M1
-    summary: The five PreToolUse hooks act on real tool calls in a live session.
+    summary: The four PreToolUse hooks act on real tool calls in a live session.
     dataset: none
     setup: minimal
     flow: {id: a1, stage: "0", holdout_sample: true}

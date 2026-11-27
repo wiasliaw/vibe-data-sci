@@ -22,4 +22,4 @@ The user never meets this guard unless the agent tries a shortcut, such as editi
 ## Gotchas
 
 - `old_string` must be unique in the file, or the `Edit` tool fails its own check before the hook runs, and the drive proves nothing.
-- A script that writes the state file itself is invisible to the hook; with the sandbox off (DECISIONS 106) nothing stops it.
+- A script that writes the state file itself is invisible to the hook; the executor's sandbox stops it (DECISIONS 140), and `guard_exec.py` keeps Bash from running it outside the executor.

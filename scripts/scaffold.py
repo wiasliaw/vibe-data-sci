@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Create the vibe-data-sci project structure and the guard settings.
 
-Creates the folders of SPEC section 9, logs/workflow_state.json from the
+Creates the folders of SPEC section 9 (tmp/ holds the agent's draft code,
+DECISIONS 151), logs/workflow_state.json from the
 template, the empty prompt and holdout-access logs, a .gitignore entry for the
 holdout set, and merges the settings below into .claude/settings.json.
 
@@ -35,7 +36,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
 import state  # noqa: E402
 
-DIRS = ["data/raw", "data/interim", "data/holdout", "notebooks", "src", "experiments", "checkpoints", "reports", "logs"]
+DIRS = ["data/raw", "data/interim", "data/holdout", "notebooks", "src", "tmp", "experiments", "checkpoints", "reports", "logs"]
 
 
 def profile_python(project: Path) -> str | None:

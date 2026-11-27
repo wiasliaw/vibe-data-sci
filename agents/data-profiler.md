@@ -18,7 +18,7 @@ tools: Bash, Read, Write, Edit
    <py> ${CLAUDE_PLUGIN_ROOT}/skills/data-profiling/scripts/profile.py --input <快照路徑> --target <目標欄位> --project .
    ```
 
-2. 讀 `reports/profile_<名稱>.json` 與 `.md`。需要更多細節而且有流程編號時，經由執行器跑短小的 pandas 程式檢查快照，例如某欄的值分布、同一個識別碼有幾列：`<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> -c "<程式碼>"`。Bash 不能直接執行程式（DECISIONS 143）。
+2. 讀 `reports/profile_<名稱>.json` 與 `.md`。需要更多細節而且有流程編號時，經由執行器跑短小的 pandas 程式檢查快照，例如某欄的值分布、同一個識別碼有幾列：`<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> -c "<程式碼>"`。較長的程式用 `Write` 寫成 `tmp/<名稱>.py` 再經由執行器執行，不要寫到 `/tmp` 或專案外（DECISIONS 151、153）。Bash 不能直接執行程式（DECISIONS 143）。
 3. 補上報告中每一個（待填）：
    - 「每列代表什麼」：一列是什麼單位、同一個實體是否有多列、時間範圍。
    - 欄位表的「意義」欄：依欄位名稱、值與使用者描述推斷；推斷不出來就寫「不明，需使用者說明」。不要編造。

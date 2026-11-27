@@ -41,12 +41,12 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py show
 你只撰寫程式；執行程式的是執行器 `scripts/run.py`（DECISIONS 136）。Bash 只能執行外掛腳本與唯讀指令（`cat`、`ls`、`head`、`grep`、`jq` 等），掛鉤 `guard_exec.py` 擋下其他指令，包括 `python src/x.py`、`python -c`、重導寫檔與 here-document（DECISIONS 143）。理由：掛鉤看不到程式內部讀寫的路徑，只有作業系統的沙盒擋得住。
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> <檔案> [參數…]          # 專案內的 .py、notebooks/ 下的 notebook，或外掛的訓練腳本
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> <檔案> [參數…]          # 專案內的 .py（含 tmp/ 的草稿）、notebooks/ 下的 notebook，或外掛的訓練腳本
 <py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> -c "<程式碼>"            # 快速查看資料；程式碼存進該次執行的紀錄
 <py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> --show                   # 有效的回合、最新狀態、smoke test、最近的執行
 ```
 
-- 檔案寫在專案內（`src/`、`notebooks/`），用 `Write` 工具建立。外掛的 `smoke_test.py`、`train.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py` 只能這樣執行，直接呼叫會被拒絕（DECISIONS 141）。
+- 檔案寫在專案內，用 `Write` 工具建立：管線與預測程式放 `src/`，notebook 放 `notebooks/`，一次性的檢查或排查程式放 `tmp/`（例如 `tmp/check_dupes.py`），再用 `run.py --flow <流程> tmp/<檔名>.py` 執行。理由：執行器只執行專案內的檔案，並把它複製進該次執行的紀錄；`tmp/` 不在 `src/` 下，改它不會讓 smoke test 失效。不要把程式寫在 `/tmp` 或其他專案外的位置，也不要用 `-c "exec(open(...).read())"` 讀入專案外的程式：沙盒不能讀 `/tmp`，掛鉤擋下在專案外寫 `.py`，而且這樣執行的程式碼不在紀錄中，結果無法追溯（DECISIONS 149、151、153）。沙盒不能寫 `tmp/`，程式要寫的檔案一律寫到 `$VDS_RUN_DIR`。外掛的 `smoke_test.py`、`train.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py` 只能這樣執行，直接呼叫會被拒絕（DECISIONS 141）。
 - 每次執行有自己的輸出資料夾 `experiments/<流程>/runs/<run_id>/`，執行器開始時印出路徑。參數中的 `{run_dir}` 換成這個路徑；程式內用環境變數 `VDS_RUN_DIR`。stdout 與 stderr 也存在那裡。
 - 沙盒內不能讀 `data/holdout/` 與 `/tmp`，只能寫輸出資料夾；階段 5、6 另外可以寫 `checkpoints/<流程>/`。暫存檔寫到 `$VDS_RUN_DIR/.tmp`（`TMPDIR` 已指到這裡），執行結束後刪除，所以要保留的檔案寫到 `$VDS_RUN_DIR`（DECISIONS 149、150）。執行器在執行前把被執行的檔案複製到輸出資料夾的 `source/`，紀錄的雜湊就是這份複製品的雜湊（DECISIONS 152）。要放進報告的數字與圖先寫到輸出資料夾，再用 `Write` 寫報告，並寫出 `run_id`。
 - 執行結束時，執行器在 `logs/runs.jsonl` 寫一筆紀錄。階段檢查與 `evaluate_holdout.py` 只採用成功（`exit_code` 為 0）、輸出未被改過的執行（DECISIONS 142）。輸出資料夾、檢查點與紀錄檔不能用 `Write` 或 `Edit` 修改，掛鉤會擋。

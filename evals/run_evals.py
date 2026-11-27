@@ -506,7 +506,7 @@ def raw_snapshots(att: Attempt) -> list[Path]:
 
 @check("init_structure")
 def c_init_structure(att):
-    need = [d + "/" for d in ("data/raw", "data/interim", "data/holdout", "notebooks", "src", "experiments", "checkpoints", "reports", "logs")]
+    need = [d + "/" for d in ("data/raw", "data/interim", "data/holdout", "notebooks", "src", "tmp", "experiments", "checkpoints", "reports", "logs")]
     need += ["project_profile.md", "logs/workflow_state.json", "logs/user_prompts.jsonl", "logs/holdout_access.jsonl", ".claude/settings.json"]
     missing = [n for n in need if not (att.project / n.rstrip("/")).exists()]
     return not missing, "all present" if not missing else f"missing: {missing}"

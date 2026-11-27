@@ -250,6 +250,7 @@ else:
     expect("probe_env --write", r.returncode, 0)
     r = subprocess.run(["python3", str(REPO/"scripts/scaffold.py"), "--project", str(dp)], capture_output=True, text=True)
     expect("scaffold", r.returncode, 0)
+    expect("scaffold creates tmp/ for draft code (DECISIONS 151)", (dp/"tmp").is_dir(), True)
     r2 = json.loads(subprocess.run(["python3", str(REPO/"scripts/scaffold.py"), "--project", str(dp)], capture_output=True, text=True).stdout)
     expect("scaffold rerun changes nothing", (r2["created"], r2["changed"]), ([], []))
     st_ = json.loads((dp/".claude/settings.json").read_text())
@@ -442,6 +443,12 @@ expect("the executed file is copied to the run dir; file_sha256 and the output h
 (xp/"src/selfedit.py").write_text("import os\nopen(os.path.join(os.environ['VDS_RUN_DIR'], 'source', 'selfedit.py'), 'a').write('#x')\n")
 r, rec = xrun("src/selfedit.py")
 expect("the run cannot rewrite its copy", (rec.get("exit_code") not in (0, None), "PermissionError" in r.stderr), (True, True))
+# DECISIONS 151: drafts in the project's tmp/ run through the executor; the sandbox only reads tmp/.
+(xp/"tmp").mkdir(); (xp/"tmp/draft.py").write_text("import os\nprint(len(os.listdir('tmp')))\nopen('tmp/out.txt', 'w').write('x')\n")
+r, rec = xrun("tmp/draft.py")
+expect("a draft in tmp/ runs and is recorded; the sandbox cannot write tmp/",
+       (rec.get("file"), rec.get("source", "").endswith("/source/draft.py"), "PermissionError" in r.stderr, (xp/"tmp/out.txt").exists()),
+       ("tmp/draft.py", True, True, False))
 tp = Path(tempfile.mkdtemp(prefix="vds-suite-proj-", dir="/private/tmp"))
 shutil.copytree(xp/"logs", tp/"logs"); (tp/"src").mkdir(); (tp/"src/ok.py").write_text("print(1)\n")
 r = subprocess.run([DPY, str(REPO/"scripts/run.py"), "--project", str(tp), "--flow", "a1", "src/ok.py"], capture_output=True, text=True, env=env)

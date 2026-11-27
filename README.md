@@ -68,7 +68,7 @@ agent 只撰寫程式。`src/` 的程式、訓練腳本與 notebook 一律由執
 | SQL 只能是查詢 | `snapshot.py` 以唯讀模式連線；`guard_sql.py` 擋下指令中直接出現的非 `SELECT` 語句與資料庫命令列工具 | 資料庫帳號本身不是唯讀時，經由外掛腳本執行的寫入 |
 | 階段檢查沒過不能前進 | `state.py` 前進前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入；沙盒內不能寫 `logs/` | 同上一列的刻意逃逸 |
 | 測試集只評估一次 | `evaluate_holdout.py` 先寫存取紀錄，已有紀錄時拒絕；`guard_state.py` 擋下對 `logs/holdout_access.jsonl` 的直接寫入；沙盒內不能寫 `logs/` | 同上 |
-| 結果來自有紀錄的執行 | 回合、特徵檔、檢查點與 notebook 只在對得上 `logs/runs.jsonl` 的成功紀錄與 sha256 時採用；`guard_state.py` 擋下 `Edit`、`Write` 對執行紀錄、輸出資料夾與 `checkpoints/` 的寫入 | 同上 |
+| 結果來自有紀錄的執行 | 回合、特徵檔、檢查點與 notebook 只在對得上 `logs/runs.jsonl` 的成功紀錄與 sha256 時採用；`guard_state.py` 擋下 `Edit`、`Write` 對執行紀錄、輸出資料夾與 `checkpoints/` 的寫入；執行器在執行前把被執行的檔案複製到輸出資料夾；沙盒不能讀寫 `/tmp`；`guard_state.py` 擋下在專案外寫 `.py`，草稿程式放專案的 `tmp/`（DECISIONS 149 到 153） | 以 `.py` 以外的副檔名寫在專案外、沙盒讀得到的位置（例如 `/private/var/folders`）的程式碼，再由 `exec` 讀入；這段程式碼不在執行紀錄中 |
 | 防護設定不得被改掉 | `guard_state.py` 擋下 `Edit`、`Write` 與殼層指令對 `.claude/settings*.json`、外掛目錄的直接寫入；沙盒內不能寫專案、外掛目錄、直譯器資料夾與 `~/.claude` | 同上 |
 | 審核點必須由使用者確認 | `log_prompt.py` 記錄使用者訊息；`state.py` 只接受引用已記錄訊息的確認；沙盒內不能寫 `logs/user_prompts.jsonl` | 同上 |
 

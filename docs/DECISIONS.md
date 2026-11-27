@@ -205,3 +205,40 @@
 136. **agent 是撰寫者，資料程式只由外掛的執行器在作業系統沙盒中執行，結果只來自執行器的執行**。使用者確認。五項原則：agent 撰寫 notebook 或 Python 訓練腳本；執行程式的是執行器；結果只來自執行器執行訓練腳本或 notebook 的輸出；防護靠作業系統的沙盒，與程式內容無關；主要產出是腳本、notebook 與訓練結果。由此推出的規則：會執行 agent 程式碼的程序（含 `smoke_test.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py`）一律經由執行器；只執行外掛程式碼的腳本（`snapshot.py`、`profile.py`、`state.py`、`check_stage.py` 等）可以直接執行；Bash 只允許外掛腳本與唯讀指令；沙盒內不能讀 `data/holdout/`、不能寫 `logs/`、狀態檔與設定檔，只能寫該次執行的輸出資料夾與檢查點；執行器在沙盒外寫 `logs/runs.jsonl`（`run_id`、`flow`、`stage`、`file`、`file_sha256`、`profile`、`started_at`、`ended_at`、`exit_code`、`outputs`）；階段檢查與報告只採用有紀錄且成功的執行。第 106 項不變（Claude Code 沙盒維持關閉），隔離改由執行器提供。理由：目前的設計讓 agent 在 Bash 中以使用者的完整權限執行自己寫的程式，掛鉤只看得到指令文字，程式內讀測試集、改紀錄檔都擋不住；例如 `guard_holdout.py` 不檢查 `Write` 的內容（`hooks/guard_holdout.py:81-96`），agent 寫一支讀測試集的腳本再執行，指令中不會出現 `holdout`。證據：2026-11-27 在本機實測，自訂的 `sandbox-exec` 設定檔（`allow default`，拒絕讀 `data/holdout`、拒絕寫 `logs`、拒絕網路）下，PyTorch 的 MPS 可用且與 CPU 結果一致，讀 `data/holdout` 與寫 `logs` 都得到 `PermissionError`；所以第 106 項的「沙盒內看不到 GPU」只適用於 Claude Code 沙盒的設定檔。SPEC 第 5、7.4、7.6、8 節在 M9 的第一步改寫。
 137. **執行器的沙盒允許連網路**。使用者確認。理由：微調要下載預訓練權重（`finetune_torch.py:69`、`:80`）；SPEC 第 2 節寫資料敏感度沒有限制。這修改第 136 項證據中實測用的設定檔（該設定檔拒絕網路）；`evaluate_holdout.py` 執行 `src/predict.py` 與 `src/analyze.py` 的沙盒維持拒絕網路（第 88 項），因為評估不需要下載。
 138. **執行器排為里程碑 M9，屬於第一版；M9 的驗收要求全部評測任務在同一個程式版本上通過**。理由：第 136 項的 Bash 限制改變 agent 在每個階段能做的事，21 個任務的行為都可能改變，部分通過的證據不足以證明整體；評測的五個檢查與中斷器依賴 `logs/progress.md` 與訓練程序的指令列，必須隨執行器修改，這些修改各自寫成決策。
+
+## 2026-11-27 M9 執行器的設計細節
+
+139. **執行器的介面與執行紀錄**。`<py> scripts/run.py --flow <流程> [--timeout 秒] <檔案> [參數…]`，或 `--flow <流程> -c "<程式碼>"`；`run.py --show --flow <流程>` 印出該流程有效的回合、最新狀態、smoke test 與最近的執行。規則：
+    - 子程序用 `run.py` 自己的直譯器（`sys.executable`）執行，與 `smoke_test.py` 相同。理由：不必再解析 `project_profile.md`，文件照舊寫 `<py>`。
+    - 檔案必須在專案內，或是第 141 項的外掛腳本。`notebooks/` 下的 `.py` 與 `.ipynb` 以 notebook 方式執行（`run_notebook.py`）。`-c` 的程式碼先存成輸出資料夾的 `code.py` 再執行。理由：紀錄的 `file` 事後必須讀得到。
+    - 每次執行的輸出資料夾是 `experiments/<流程>/runs/<run_id>/`。子程序的工作目錄是專案根目錄，環境變數有 `VDS_RUN_DIR`、`VDS_RUN_ID`、`VDS_FLOW`；參數中的 `{run_dir}` 換成輸出資料夾。stdout 與 stderr 寫到 `stdout.txt`、`stderr.txt`，同時轉印。理由：放在 `experiments/` 下，SPEC 第 9 節的資料夾結構不變。
+    - 結束時在沙盒外寫一行 `logs/runs.jsonl`：第 136 項的欄位，加上 `args` 與 `run_dir`。`outputs` 是執行期間在可寫入位置新增或修改的檔案，各附 sha256。收到 SIGTERM、SIGINT、SIGHUP 時轉給子程序，等它結束後照樣寫紀錄；`run.py` 本身被 SIGKILL 時沒有紀錄，那次執行的結果不被採用。
+    - `run.py` 只用標準函式庫，因為 `check_stage.py` 與掛鉤要匯入它的讀取函式與腳本清單。
+    理由：每個結果都能追到一次有紀錄的執行與它的程式碼雜湊（第 136 項）。
+140. **沙盒設定檔依階段選擇**。共同部分：`(allow default)`；拒絕讀 `data/holdout/`；拒絕所有寫入，再允許 `/dev`、`/private/tmp`、`/private/var/folders`、`~/.cache`、`~/.keras`（暫存檔與預訓練權重的下載快取）；再拒絕寫專案、直譯器的資料夾（`sys.prefix` 與實體路徑）、外掛目錄、`~/.claude`；最後允許該次執行的可寫入位置。拒絕執行 `/bin/launchctl`、`/usr/bin/open`、`/usr/bin/osascript`。
+
+    | 設定檔 | 用在 | 可寫入位置 | 網路 |
+    |---|---|---|---|
+    | `analyze` | 階段 5、6 以外的執行 | 輸出資料夾；執行 notebook 時加上同名的 `.ipynb` | 允許（第 137 項） |
+    | `train` | 階段 5、6 的執行 | 輸出資料夾、`checkpoints/<流程>/` | 允許 |
+    | `evaluate` | `evaluate_holdout.py` 執行 `src/predict.py`、`src/analyze.py` | 它的暫存資料夾 | 拒絕（第 88 項） |
+
+    理由：先拒絕專案再開放輸出資料夾，因為專案可能位在允許的快取底下（評測專案在 `~/.cache/vibe-data-sci/eval-runs/`）；拒絕直譯器的資料夾，因為沙盒內的程式若能在 site-packages 放 `sitecustomize.py`，下一次在沙盒外執行外掛腳本時它就會執行；階段 7、8 不能寫檢查點，因為測試集評估過的模型不能再改。`evaluate_holdout.py` 改用同一個產生函式，限制不少於第 88 項。
+    不擋，照實記錄：沙盒內的程式可以連本機的網路服務與 Unix socket（第 137 項允許網路，沒有排除本機）；可以用其他系統服務（launchd、Apple Events）的程式介面在沙盒外啟動程式。這些需要刻意攻擊，不是走捷徑。Linux 用 bubblewrap，未經實機驗證。
+    證據：2026-11-27 原型（`/tmp/vds-proto`，PyTorch 2.15.0、tensorflow 2.19.1）：讀與列出 `data/holdout/`、寫 `logs/`、寫 `src/`、寫直譯器資料夾、寫家目錄、執行 `launchctl` 都得到 `PermissionError`；寫輸出資料夾、檢查點、`/tmp` 成功；HTTPS 連 `huggingface.co` 成功；MPS 矩陣乘法與 CPU 相差 0.0；TensorFlow 列出 `GPU:0`。同一個原型在沒有「再拒絕寫專案」時，位在 `/private/tmp` 下的專案可以寫 `logs/`，這是規則順序的證據。
+141. **只經由執行器執行的外掛腳本**：`smoke_test.py`、`train.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py`、`run_notebook.py`。清單只在 `run.py` 定義一次，掛鉤與這些腳本都讀它；腳本在沒有 `VDS_RUN_DIR` 時拒絕執行。`train.py` 與 `run_notebook.py` 不在第 136 項列出的腳本中，加入的理由：第 136 項規定結果只來自執行器的執行，`train.py` 產生回合結果，`run_notebook.py` 執行 notebook 的程式碼；第 136 項的清單寫「含」，沒有排除其他腳本。其他外掛腳本照舊直接執行。
+142. **結果只從執行紀錄讀取**。依第 136 項（沙盒內只能寫輸出資料夾與檢查點）修改第 87 項的實驗紀錄位置：
+    - 訓練腳本把回合紀錄寫成輸出資料夾的 `round.json`、狀態寫成 `status.json`、進度寫成 `progress.md`；`smoke_test.py` 寫 `smoke.json`；`run_notebook.py` 寫 `notebook.json` 與執行過的 `.ipynb`。
+    - 不再有 `experiments/<流程>/rounds.jsonl`、`experiments/<流程>/status.json`、`logs/progress.md`、`logs/smoke_<流程>.json`、`logs/notebook_<名稱>.json`。讀取一律用 `run.py` 的函式：只採用 `exit_code` 為 0 的紀錄，且檔案目前的 sha256 與紀錄相同。理由：只保留一個真相來源；另寫彙總檔會多一份可以被改寫、會過期的副本。
+    - 回合是成功的訓練執行的 `round.json`；狀態是最近一次成功的訓練執行的 `status.json`；smoke test 是該流程最近一次 `smoke_test.py` 執行，那次失敗就算沒有通過。
+    - 訓練腳本讀的特徵檔必須是某次成功執行的輸出；沒有指定時，取該流程最近一次輸出 `features.parquet` 的成功執行。管線的擬合寫成 `run.py --flow <流程> src/pipeline.py fit --input data/interim/<流程>/train.parquet --out {run_dir}/features.parquet --state-dir checkpoints/<流程>/pipeline`。
+    - `evaluate_holdout.py` 評估前檢查最佳檢查點與 `checkpoints/<流程>/pipeline/` 的每個檔案：sha256 與最近一次寫入它的成功執行的紀錄相同，否則拒絕，測試集沒有被用到。
+    - 沙盒內不能寫 `reports/`。agent 腳本算出的數字與圖寫在輸出資料夾，報告引用 `run_id`。
+    - SPEC 第 9 節的註解隨之修改：`logs/` 拿掉「進度檔」、加上「執行紀錄」；`experiments/` 加上每次執行的輸出資料夾。這是本項的直接結果。
+143. **新掛鉤 `hooks/guard_exec.py`：殼層指令只允許外掛腳本與唯讀指令**（`PreToolUse`，matcher `*`，檢查 `Bash`、`Monitor`、`PowerShell`）。指令依 `;`、`&&`、`||`、`|`、`&`、換行切段，每一段必須是下列之一：
+    - 唯讀指令：`cat`、`head`、`tail`、`wc`、`ls`、`stat`、`file`、`diff`、`cmp`、`cd`、`pwd`、`echo`、`printf`、`cut`、`sort`、`uniq`、`column`、`tr`、`nl`、`true`、`false`、`test`、`[`、`jq`、`grep`、`rg`、`find`、`sed`、`du`、`df`、`basename`、`dirname`、`realpath`、`readlink`、`date`、`sleep`、`which`、`ps`、`pgrep`、`shasum`、`od`、`xxd`、`comm`、`paste`、`tree`。
+    - `<python> <外掛腳本> [參數…]`：`<python>` 的名稱是 `python`、`python3` 或 `python3.N`，實體檔案必須是 Mach-O 執行檔（Linux 為 ELF，未經實機驗證）；腳本位在外掛的 `scripts/` 或 `skills/*/scripts/`；第 141 項的腳本只能當作 `run.py` 的參數。`python3 -m json.tool` 照舊允許。
+    - 擋下：命令替換（`$(`、反引號、`<(`、`>(`）、here-document、寫入檔案的重導（`/dev/null` 與 `2>&1` 除外）、指令前的環境變數指定、指令與腳本位置上的 `$` 變數（`${CLAUDE_PLUGIN_ROOT}` 例外，由掛鉤展開）、`find` 的 `-exec`、`-execdir`、`-ok`、`-okdir`、`-delete`、`rg --pre`、`sed -i`。
+    理由：直譯器必須是執行檔，因為沒有 shebang 的文字檔被當作程式執行時，殼層會把它當成殼層指令稿；擋環境變數指定，因為 `PYTHONPATH=src python3 <外掛腳本>` 會讓外掛腳本在沙盒外匯入 agent 的模組。`awk`、`xargs`、`env`、`git`、`less` 不列入，因為它們可以執行其他指令。
+    同時：`guard_state.py` 把 `logs/runs.jsonl`、`experiments/<流程>/runs/`、`checkpoints/` 加入 `Edit`、`Write` 的禁止範圍，殼層的受保護名稱加入 `runs.jsonl`。MANIFEST 新增 `hooks/guard_exec.py` 一列，`hooks/hooks.json` 加入它。
+    不擋，照實記錄：MCP 工具執行指令（例如終端機類的 MCP 伺服器）；外掛腳本在沙盒外依 agent 給的參數讀寫檔案（`guard_holdout.py` 與 `guard_state.py` 只擋指令中直接出現的受保護路徑）。

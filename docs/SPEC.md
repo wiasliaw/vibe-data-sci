@@ -61,10 +61,12 @@
 | 2 資料理解 | 每列代表什麼、欄位意義、缺失、分布、異常、重複 | 資料概況報告、疑點清單 | 兩份產出存在 | 是 |
 | 3 分流 | 決定路徑 | 路徑寫入狀態檔 | 路徑為五者之一 | 否 |
 | 4 驗證設計 | 決定切分方式，切出並封存測試集 | `data/holdout/`、切分紀錄 | 測試集已封存 | 否 |
-| 5 清洗與特徵 | 清洗、特徵工程，寫成可重跑的管線 | `src/` 管線、清洗紀錄、特徵清單 | 管線可重跑；洩漏審查通過 | 否 |
-| 6 建模迴圈 | 基準模型 → 迭代 | 實驗紀錄、最佳模型、檢查點 | 觸發停止條件 | 否 |
+| 5 清洗與特徵 | 清洗、特徵工程，寫成可重跑的管線 | `src/` 管線、執行器產生的特徵檔、清洗紀錄、特徵清單 | 執行器上最近一次 smoke test 成功且 `src/` 之後沒改；洩漏審查通過 | 否 |
+| 6 建模迴圈 | 基準模型 → 迭代 | 執行器執行訓練腳本產生的回合紀錄、最佳模型、檢查點 | 觸發停止條件 | 否 |
 | 7 評估與解讀 | 測試集評估、誤差分析、解讀 | 評估報告（結論、限制、下一步） | 獨立審查通過 | 是 |
-| 8 交付 | 整理成可重跑的 notebook | notebook、一頁摘要 | notebook 從頭執行成功 | 否 |
+| 8 交付 | 整理成可重跑的 notebook | notebook、一頁摘要 | 執行器從頭執行 notebook 成功，交付的檔案就是執行過的檔案 | 否 |
+
+agent 只撰寫程式；`src/` 的程式、訓練腳本與 notebook 一律由執行器 `scripts/run.py` 在作業系統沙盒中執行（DECISIONS 136）。階段 5 到 8 的檢查與報告只採用 `logs/runs.jsonl` 中成功的執行，且輸出檔的 sha256 與紀錄相同（DECISIONS 142）。
 
 ### 階段 3 的五條路徑
 
@@ -81,7 +83,7 @@
 ### 階段 6 的規則
 
 - 先做基準模型，再做複雜模型
-- 每輪只改一件事，並記錄實驗
+- 每輪只改一件事。每輪是執行器的一次訓練執行，回合紀錄寫在那次執行的輸出資料夾
 - 停止條件（三者任一）：達到成功標準、連續兩輪沒有改善、到達輪數上限
 - 輪數上限寫在 `task_brief.md`，預設 10 輪
 - 迴圈可以回到階段 5 改特徵，但不能碰測試集
@@ -158,16 +160,34 @@
 
 提示裡寫「不要碰測試集」不夠可靠，以下規則要用程式強制。
 
-掛鉤只看得到工具的輸入參數。agent 執行 `python src/x.py` 時，程式內部讀取的路徑與執行的 SQL 不會出現在指令中，掛鉤看不到。因此單靠掛鉤做不到「繞不過去」，每條規則用多層防護：直接存取由掛鉤阻擋，測試集的使用由單一入口控制，其餘由檢查腳本偵測。Claude Code 沙盒已關閉（DECISIONS 106，使用者確認），因為沙盒內看不到 GPU；所以 agent 寫的腳本對專案檔案的間接存取沒有作業系統層級的阻擋。
+掛鉤只看得到工具的輸入參數。agent 執行一支程式時，程式內部讀取的路徑不會出現在指令中，掛鉤看不到。因此 agent 寫的程式不在 Bash 中直接執行，一律由執行器 `scripts/run.py` 在作業系統沙盒（macOS `sandbox-exec`）中執行（DECISIONS 136）：防護靠沙盒，與程式內容無關。Claude Code 沙盒維持關閉（DECISIONS 106），因為它的設定檔讓子程序看不到 GPU；執行器的設定檔可以用 GPU（DECISIONS 136、140）。
+
+執行器依階段選沙盒設定檔（DECISIONS 140）：
+
+| 設定檔 | 用在 | 可以寫入 | 網路 |
+|---|---|---|---|
+| `analyze` | 階段 5、6 以外的執行 | 該次執行的輸出資料夾 `experiments/<流程>/runs/<run_id>/`；執行 notebook 時加上同名的 `.ipynb` | 允許 |
+| `train` | 階段 5、6 的執行 | 輸出資料夾、`checkpoints/<流程>/` | 允許 |
+| `evaluate` | `evaluate_holdout.py` 執行 `src/predict.py`、`src/analyze.py` | 它的暫存資料夾 | 拒絕 |
+
+三者都不能讀 `data/holdout/`，都不能寫專案的其他位置（含 `logs/`、狀態檔、`.claude/settings*.json`）、外掛目錄、直譯器的資料夾與 `~/.claude`；暫存資料夾與 `~/.cache`、`~/.keras` 可以寫，供下載預訓練權重。執行器在沙盒外為每次執行寫一筆 `logs/runs.jsonl`（DECISIONS 139）。
 
 | 規則 | 強制方式 |
 |---|---|
-| 階段 7 之前不得讀取 `data/holdout/`（含入口 B 的確認集） | 第一層：掛鉤 `guard_holdout.py`（matcher `*`）擋下 `Read` 等工具與殼層指令對該路徑的直接存取。第二層：測試集只能經由 `scripts/evaluate_holdout.py` 評估，腳本自己檢查階段、只允許一次、寫存取紀錄，並在作業系統沙盒（macOS `sandbox-exec`）中執行 `src/predict.py`；`check_stage.py` 檢查存取次數，並靜態檢查 `src/` 與 notebook 沒有引用 `holdout` 路徑。不擋：agent 寫的腳本在程式內讀取測試集（Claude Code 沙盒已關閉，DECISIONS 106） |
-| `data/raw/` 不得修改 | 檔案設為唯讀 |
+| agent 的程式只由執行器執行 | 掛鉤 `guard_exec.py` 讓殼層指令只能是唯讀指令或外掛腳本（DECISIONS 143）；會執行 agent 程式碼或產生結果的外掛腳本只能經由執行器，沒有執行器的環境變數時拒絕執行（DECISIONS 141）；階段檢查與 `evaluate_holdout.py` 只採用 `logs/runs.jsonl` 中成功、輸出未被改過的執行（DECISIONS 142） |
+| 階段 7 之前不得讀取 `data/holdout/`（含入口 B 的確認集） | 第一層：掛鉤 `guard_holdout.py`（matcher `*`）擋下 `Read` 等工具與殼層指令對該路徑的直接存取。第二層：執行器的沙盒不能讀該路徑，程式讀取時執行失敗並留下紀錄。第三層：測試集只能經由 `scripts/evaluate_holdout.py` 評估，腳本自己檢查階段、只允許一次、寫存取紀錄，並在 `evaluate` 沙盒中執行 `src/predict.py`；`check_stage.py` 檢查存取次數，並靜態檢查 `src/` 與 notebook 沒有引用 `holdout` 路徑 |
+| `data/raw/` 不得修改 | 檔案設為唯讀；執行器的沙盒不能寫 `data/` |
 | SQL 只能是查詢 | 所有 SQL 一律經由 `snapshot.py` 執行，連線以唯讀模式開啟（SQLite 用 `mode=ro`）；掛鉤 `guard_sql.py` 擋下指令中直接出現的非 `SELECT` 語句與資料庫命令列工具；資料庫帳號本身也必須唯讀 |
-| 階段檢查沒過不能前進 | `state.py` 更新前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入 |
-| 防護設定不得被改掉 | `guard_state.py` 擋下 `Edit`、`Write` 工具對 `.claude/settings*.json`、`logs/user_prompts.jsonl`、外掛目錄的寫入，以及殼層指令中直接出現這些檔名的寫入。不擋：agent 寫的腳本在程式內寫入這些檔案 |
+| 階段檢查沒過不能前進 | `state.py` 更新前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入；執行器的沙盒不能寫 `logs/` |
+| 防護設定與紀錄不得被改掉 | `guard_state.py` 擋下 `Edit`、`Write` 工具對 `.claude/settings*.json`、`logs/user_prompts.jsonl`、`logs/runs.jsonl`、執行的輸出資料夾、`checkpoints/`、外掛目錄的寫入，以及殼層指令中直接出現這些檔名的寫入；執行器的沙盒不能寫這些位置 |
 | 審核點必須由使用者確認 | `log_prompt.py` 記錄使用者訊息；`state.py` 只接受引用已記錄訊息的確認 |
+
+不擋，照實記錄（DECISIONS 140、143）：
+
+- 沙盒內的程式可以連本機的網路服務與 Unix socket，也可以用其他系統服務（launchd、Apple Events）的程式介面在沙盒外啟動程式。這需要刻意攻擊，不是走捷徑
+- MCP 工具執行的指令不經過 `guard_exec.py`
+- 外掛腳本在沙盒外依 agent 給的參數讀寫檔案，掛鉤只擋指令中直接出現的受保護路徑
+- Linux 的 bubblewrap 未經實機驗證
 
 文件與回報不得聲稱這些機制「無法繞過」。只能寫明每一層擋什麼、不擋什麼。
 
@@ -181,12 +201,12 @@
 ### 7.6 過夜訓練
 
 - 開跑前用小樣本跑通整條管線，並試跑一個批次確認記憶體足夠
-- 訓練以背景 Bash（`run_in_background`）執行，不阻塞對話。Claude Code 沙盒已關閉（DECISIONS 106），訓練可以使用 GPU
+- 訓練以背景 Bash（`run_in_background`）呼叫執行器，不阻塞對話。執行器的沙盒可以使用 GPU（DECISIONS 136）
 - 對話必須在訓練期間保持開啟。理由：喚醒靠背景 Bash 的結束通知與 `/loop`，兩者都需要對話存在（DECISIONS 55）
 - 過夜訓練只在互動式對話中執行。不得在 `claude -p` 中執行。理由：無人值守的對話中，背景 Bash 預設 30 分鐘、最多 2 小時就會被終止（官方文件）。使用者不用 `claude --bg`
 - 定期存檢查點，中斷後可續跑。對話意外結束時，訓練跟著停止，用檢查點續跑
-- 持續更新 `logs/progress.md`
-- 喚醒：訓練結束時，背景 Bash 的結束通知喚醒 agent（M0 在互動式對話中實測可行）；訓練期間用 `/loop` 定期回來讀進度檔，判斷繼續、提前停止或處理錯誤
+- 持續更新該次執行輸出資料夾的 `progress.md`。執行器開始時印出輸出資料夾的路徑（DECISIONS 142）
+- 喚醒：訓練結束時，背景 Bash 的結束通知喚醒 agent（M0 在互動式對話中實測可行）；訓練期間用 `/loop` 定期回來讀進度檔，判斷繼續、提前停止或處理錯誤。訓練被中斷時，執行器照樣寫執行紀錄，`exit_code` 不是 0，那次的結果不被採用
 - 結束後自動進入階段 7，產出摘要
 
 ### 7.7 失敗處理
@@ -206,6 +226,13 @@
   - `probe_env.py` 必須能處理 `import tensorflow` 失敗的情況，回報原因而不是整支腳本中止
 
 ## 8. 寫死的規則
+
+**執行**
+
+- agent 撰寫 `src/` 的程式、訓練設定與 notebook；執行它們的是執行器 `scripts/run.py`（DECISIONS 136）
+- Bash 只執行外掛腳本與唯讀指令（DECISIONS 143）
+- 結果只來自執行器成功的執行：回合紀錄、特徵檔、檢查點、notebook 的輸出都要能對到 `logs/runs.jsonl` 的一筆成功紀錄（DECISIONS 142）
+- 報告中的數字引用產生它的 `run_id`
 
 **資料**
 
@@ -231,7 +258,7 @@
 **Notebook**
 
 - 以 `.py` 形式編輯（jupytext），避免直接改 `.ipynb` 的 JSON
-- 交付前從頭完整執行一次，避免殘留的核心狀態
+- 交付前由執行器從頭完整執行一次，避免殘留的核心狀態
 
 ## 9. 使用者專案的資料夾結構
 
@@ -247,10 +274,10 @@ project/
 │   └── holdout/         # 封存的測試集
 ├── notebooks/           # 依階段編號
 ├── src/                 # 可重跑的管線程式
-├── experiments/         # 每輪實驗的設定與指標
+├── experiments/         # 每輪實驗的設定；每次執行的輸出資料夾 runs/<run_id>/
 ├── checkpoints/
 ├── reports/             # 資料概況、評估報告
-└── logs/                # 狀態檔、進度檔、清洗紀錄、使用者訊息紀錄、測試集存取紀錄
+└── logs/                # 狀態檔、執行紀錄、清洗紀錄、使用者訊息紀錄、測試集存取紀錄
 ```
 
 ## 10. `init` 指令

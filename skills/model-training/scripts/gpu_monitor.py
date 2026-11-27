@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sample GPU use and append it to logs/progress.md.
+"""Sample GPU use for the trainers' progress lines.
 
 Apple Silicon (tested): reads the GPU's PerformanceStatistics from `ioreg`
 (utilization and memory the GPU has in use), no root needed.
@@ -7,9 +7,10 @@ NVIDIA (implemented, NOT verified on real hardware): `nvidia-smi`.
 No GPU: returns {"gpu": null} and writes nothing; it never fails.
 
 The training scripts call sample() once per epoch and put the result on the
-progress line. Standalone, it samples every --interval seconds.
+progress line in their run dir's progress.md (DECISIONS 142). Standalone, it
+samples every --interval seconds and only prints.
 
-Usage: gpu_monitor.py [--project DIR] [--once | --interval 30 --count N]
+Usage: gpu_monitor.py [--once | --interval 30 --count N]
 Prints each sample as one JSON line.
 """
 from __future__ import annotations
@@ -64,21 +65,15 @@ def line(s: dict) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Sample GPU use and append it to logs/progress.md.")
-    ap.add_argument("--project", default=".")
+    ap = argparse.ArgumentParser(description="Sample GPU use and print it as JSON lines.")
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--interval", type=float, default=30)
     ap.add_argument("--count", type=int, default=0, help="number of samples (0: until interrupted)")
     a = ap.parse_args()
-    sys.path.insert(0, str(HERE))
-    import train
-    project = Path(a.project).resolve()
     n = 0
     while True:
         s = sample()
         print(json.dumps(s), flush=True)
-        if s.get("gpu"):
-            train.progress(project, line(s))
         n += 1
         if a.once or (a.count and n >= a.count):
             return 0

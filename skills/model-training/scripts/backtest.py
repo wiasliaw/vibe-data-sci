@@ -24,6 +24,7 @@ predict(X) forecasts the rows of X (they must carry the time column) in time
 order after the last training time. src/predict.py must put this script's
 folder on sys.path before joblib.load.
 
+Runs only through the executor (DECISIONS 141): <py> scripts/run.py --flow ID backtest.py ...
 Usage: backtest.py --flow ID --round N --model NAME --change "..." --horizon H
                    [--season S] [--folds 5] [--window expanding|rolling] [--train-size N]
                    [--features FILE] [--params JSON]
@@ -89,17 +90,14 @@ def run(a) -> dict:
     import joblib
     import numpy as np
     import pandas as pd
-    project = Path(a.project).resolve() if a.project else state.find_project()
+    project = train.start(a)
     brief = state.read_brief(project, a.flow) or {}
     flow = state.get_flow(state.load_state(project), a.flow)
     if flow["stage"] != "6":
         raise train.Refused(f"flow {a.flow} is in stage {flow['stage']}; modeling rounds run in stage 6")
     if brief.get("metric") not in ("mae", "rmse"):
         raise train.Refused("forecasting rounds use mae or rmse (task_brief.md metric)")
-    sp = project / "logs" / f"smoke_{a.flow}.json"
-    smoke = json.loads(sp.read_text()) if sp.exists() else {}
-    if not smoke.get("ok") or smoke.get("src_hashes") != train.src_hashes(project):
-        raise train.Refused("no passing smoke test for the current src/; run smoke_test.py first")
+    train.require_smoke(project, a.flow)
     rounds = train.read_rounds(project, a.flow)
     if a.round != len(rounds) + 1:
         raise train.Refused(f"next round is {len(rounds) + 1}, got --round {a.round}")
@@ -115,8 +113,7 @@ def run(a) -> dict:
     if a.model in BASELINES:
         df = pd.read_parquet(project / "data/interim" / a.flow / "train.parquet")
     else:
-        feats = Path(a.features) if a.features else project / "data/interim" / a.flow / "features/train.parquet"
-        feats = feats if feats.is_absolute() else project / feats
+        feats = train.features_path(project, a.flow, a.features)
         df = pd.read_parquet(feats)
     if time_col not in df.columns or target not in df.columns:
         raise train.Refused(f"the data needs the time column {time_col!r} and the target {target!r}")
@@ -170,16 +167,14 @@ def run(a) -> dict:
         "season": a.season, "checkpoint": str((ck / "model.joblib").relative_to(project)),
         "seconds": round(time.time() - t0, 1), "finished_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
-    with (project / "experiments" / a.flow / "rounds.jsonl").open("a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    status = train.write_status(project, a.flow, brief, rounds + [rec])
+    status = train.finish_round(project, a.flow, brief, rounds, rec)
     train.progress(project, f"{a.flow} round {a.round} {a.model} done: {brief['metric']}={rec['cv']['mean']:.4f}; stop={status['stop']}")
     return {"round": rec, "status": status}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Backtest one forecasting round with rolling origins (stage 6).")
-    ap.add_argument("--flow", required=True)
+    ap.add_argument("--flow", help="default: the executor's flow")
     ap.add_argument("--round", type=int, required=True)
     ap.add_argument("--model", required=True, choices=sorted(BASELINES | ML))
     ap.add_argument("--change", required=True)

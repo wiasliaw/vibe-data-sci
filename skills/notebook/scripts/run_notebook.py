@@ -15,13 +15,14 @@ rendered with the Agg backend and stored as PNG outputs.
 Refuses a notebook whose source mentions `holdout`: delivery notebooks never
 read the test set; they read reports/<flow>/test_metrics.json instead.
 
-Writes the executed .ipynb with outputs, and logs/notebook_<stem>.json: ok, cell
-count, the failing cell (index, first lines, error name and message), and the
-sha256 of the .py and .ipynb, so check_stage.py can tell whether the delivered
-files are the ones that ran.
+Writes the executed .ipynb with outputs next to the source, and notebook.json in
+the run dir: ok, cell count, the failing cell (index, first lines, error name and
+message), and the sha256 of the .py and .ipynb. The executor records both, so
+check_stage.py can tell whether the delivered files are the ones that ran.
 
-Usage: run_notebook.py NOTEBOOK.py|NOTEBOOK.ipynb [--timeout 3600] [--project DIR]
-Run with the project interpreter (it runs notebook code).
+Runs only through the executor (DECISIONS 141), which runs a file under
+notebooks/ with this script inside its sandbox:
+  <py> scripts/run.py --flow ID notebooks/NAME.py [--timeout 3600]
 Prints the record as JSON; exit 1 when a cell fails.
 """
 from __future__ import annotations
@@ -105,6 +106,10 @@ def main() -> int:
     project = Path(a.project).resolve()
     if a.child:
         return child(a.child[0], a.child[1], str(project))
+    run_dir = os.environ.get("VDS_RUN_DIR")
+    if not run_dir:
+        print(json.dumps({"ok": False, "error": "run notebooks through the executor: <py> scripts/run.py --flow <flow> notebooks/<name>.py (DECISIONS 141)"}))
+        return 1
     import jupytext
     import nbformat
     src = Path(a.notebook)
@@ -143,8 +148,7 @@ def main() -> int:
                 rec["error"] = f"timed out after {a.timeout}s"
     rec["sha256_py"] = sha(py_p)
     rec["sha256_ipynb"] = sha(nb_p)
-    out = project / "logs" / f"notebook_{nb_p.stem}.json"
-    out.parent.mkdir(exist_ok=True)
+    out = Path(run_dir) / "notebook.json"
     out.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(rec, ensure_ascii=False, indent=1))
     return 0 if rec["ok"] else 1

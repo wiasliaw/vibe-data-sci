@@ -16,14 +16,15 @@ the development set:
 Steps: sample --rows rows of data/interim/<flow>/train.parquet; fit the
 pipeline; train a dummy model with train.py --smoke; transform and predict the
 sample without its target; check row counts, columns and numeric types.
-Writes logs/smoke_<flow>.json with the result and a hash of every file in src/.
+Writes smoke.json in the run dir with the result and a hash of every file in src/.
 train.py refuses a full run, and evaluate_holdout.py refuses to evaluate, when
-the record is missing, failed, or src/ changed since.
+the flow's latest smoke test run failed, is missing, or src/ changed since
+(read from the executor's run records, DECISIONS 142).
 
 For the analysis route only the pipeline fit is checked.
 
-Usage: smoke_test.py --flow ID [--rows 300] [--project DIR]
-Run it with the project interpreter (it runs code from src/).
+Runs only through the executor (DECISIONS 141), because it runs code from src/:
+  <py> scripts/run.py --flow ID smoke_test.py [--rows 300]
 Prints the record as JSON; exit 1 when any step fails.
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -56,7 +58,7 @@ def step(log: list, name: str, cmd: list[str], cwd: Path, timeout: int = 900) ->
 
 def run(a) -> dict:
     import pandas as pd
-    project = Path(a.project).resolve() if a.project else state.find_project()
+    project = train.start(a)
     flow = state.get_flow(state.load_state(project), a.flow)
     brief = state.read_brief(project, a.flow) or {}
     target = brief.get("target")
@@ -132,7 +134,7 @@ def run(a) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run the pipeline end to end on a small sample of the development set.")
-    ap.add_argument("--flow", required=True)
+    ap.add_argument("--flow", help="default: the executor's flow")
     ap.add_argument("--rows", type=int, default=300)
     ap.add_argument("--project")
     a = ap.parse_args()
@@ -140,10 +142,8 @@ def main() -> int:
         rec = run(a)
     except Exception as e:
         rec = {"flow": a.flow, "ok": False, "steps": [{"step": "smoke_test", "error": f"{type(e).__name__}: {e}"[:1500]}]}
-    project = Path(a.project).resolve() if a.project else state.find_project()
-    if project:
-        (project / "logs").mkdir(exist_ok=True)
-        (project / "logs" / f"smoke_{a.flow}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    if os.environ.get("VDS_RUN_DIR"):
+        (Path(os.environ["VDS_RUN_DIR"]) / "smoke.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(rec, ensure_ascii=False, indent=1))
     return 0 if rec["ok"] else 1
 

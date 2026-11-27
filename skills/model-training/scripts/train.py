@@ -9,20 +9,26 @@ Rules it enforces (SPEC 5 stage 6, DECISIONS 10, 43):
   - a full run needs a passing smoke test of the current src/ (smoke_test.py);
   - only the development set is used; the test set is never read here.
 
+Runs only through the executor (DECISIONS 141): <py> scripts/run.py --flow ID train.py ...
+Previous rounds and the smoke test are read from the executor's run records, so
+only successful, unmodified runs count (DECISIONS 142). The features file must be
+an output of a successful run; by default the latest run of the flow that wrote
+features.parquet (src/pipeline.py fit --out {run_dir}/features.parquet).
+
 Checkpoints and resume: each finished fold is saved to
 checkpoints/<flow>/round_<N>/fold_<k>.json; a rerun of the same round skips
-finished folds. logs/progress.md is updated after every fold, so the run can go
-to the background (run_in_background) and be watched.
+finished folds. The run dir's progress.md is updated after every fold, so the
+run can go to the background (run_in_background) and be watched.
 
 Writes:
   checkpoints/<flow>/round_<N>/model.joblib   model refit on the full development set
-  experiments/<flow>/rounds.jsonl             one line per finished round
-  experiments/<flow>/status.json              best round so far and whether a stop condition holds
+  <run dir>/round.json                        the round record
+  <run dir>/status.json                       best round so far and whether a stop condition holds
 
-Usage:
+Usage (through run.py):
   train.py --flow ID --round N --model {dummy,logreg,ridge,linear,hgb,rf} [--params JSON]
            --change "what this round changes" [--features FILE] [--folds 5] [--seed 0]
-  train.py --flow ID --smoke --features FILE      (used by smoke_test.py; logs nothing)
+  train.py --flow ID --smoke --features FILE      (used by smoke_test.py; records nothing)
 Prints the round result as JSON. Exit 1 with {"error": ...} on refusal or failure.
 """
 from __future__ import annotations
@@ -31,12 +37,14 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
+import run as executor  # noqa: E402
 import state  # noqa: E402
 
 BASELINES = {"dummy", "logreg", "ridge", "linear"}
@@ -138,7 +146,8 @@ def src_hashes(project: Path) -> dict:
 
 
 def progress(project: Path, line: str) -> None:
-    p = project / "logs/progress.md"
+    """Prepend a line to the run dir's progress.md (DECISIONS 142)."""
+    p = executor.require_executor() / "progress.md"
     head = (PLUGIN_ROOT / "templates/progress.md").read_text(encoding="utf-8").split("{{entries}}")[0]
     old = p.read_text(encoding="utf-8").split("\n\n", 2)[-1] if p.exists() else ""
     stamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
@@ -196,15 +205,63 @@ def write_status(project: Path, flow: str, brief: dict, rounds: list[dict]) -> d
         "stop": stop_condition(metric, rounds, brief["success_threshold"], int(brief.get("max_rounds", 10))) if rounds else None,
         "updated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
-    p = project / "experiments" / flow / "status.json"
-    p.parent.mkdir(parents=True, exist_ok=True)
+    p = executor.require_executor() / "status.json"
     p.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return status
 
 
 def read_rounds(project: Path, flow: str) -> list[dict]:
-    p = project / "experiments" / flow / "rounds.jsonl"
-    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
+    """Rounds of successful, unmodified trainer runs (DECISIONS 142)."""
+    return executor.rounds(project, flow)
+
+
+def start(a) -> Path:
+    """Shared by every trainer: refuse outside the executor or for another flow; return the project."""
+    try:
+        executor.require_executor()
+    except executor.Refused as e:
+        raise Refused(str(e))
+    a.flow = a.flow or os.environ.get("VDS_FLOW")
+    if a.flow != os.environ.get("VDS_FLOW"):
+        raise Refused(f"--flow {a.flow} differs from the executor's flow {os.environ.get('VDS_FLOW')}")
+    project = Path(a.project).resolve() if a.project else state.find_project()
+    if project is None:
+        raise Refused("no vibe-data-sci project here")
+    return project
+
+
+def require_smoke(project: Path, flow: str) -> None:
+    smoke = executor.smoke(project, flow)
+    if not smoke.get("ok"):
+        raise Refused("no passing smoke test; run smoke_test.py through run.py first (a full run never starts after a failed or missing smoke test)")
+    if smoke.get("src_hashes") != src_hashes(project):
+        raise Refused("src/ changed after the last smoke test; rerun smoke_test.py through run.py")
+
+
+def features_path(project: Path, flow: str, given: str | None) -> Path:
+    """The features file: an output of a successful executor run (DECISIONS 142)."""
+    if given:
+        p = Path(given)
+        p = (p if p.is_absolute() else project / p).resolve()
+        try:
+            rel = str(p.relative_to(project.resolve()))
+        except ValueError:
+            raise Refused(f"{given} is outside the project")
+        if executor.produced_by(project, rel) is None:
+            raise Refused(f"{given} is not an output of a successful run of scripts/run.py, or it changed after that run; "
+                          "write features with src/pipeline.py fit --out {run_dir}/features.parquet through run.py")
+        return project / rel
+    p = executor.latest_output(project, flow, "features.parquet")
+    if p is None:
+        raise Refused("no successful run of this flow wrote features.parquet; run src/pipeline.py fit --input "
+                      f"data/interim/{flow}/train.parquet --out {{run_dir}}/features.parquet --state-dir checkpoints/{flow}/pipeline through run.py")
+    return p
+
+
+def finish_round(project: Path, flow: str, brief: dict, rounds: list[dict], rec: dict) -> dict:
+    """Write the round record and the status into the run dir; the executor records both."""
+    (executor.require_executor() / "round.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1, default=str) + "\n", encoding="utf-8")
+    return write_status(project, flow, brief, rounds + [rec])
 
 
 # ---------------------------------------------------------------- main
@@ -212,15 +269,15 @@ def read_rounds(project: Path, flow: str) -> list[dict]:
 def run(a) -> dict:
     import joblib
     import numpy as np
-    project = Path(a.project).resolve() if a.project else state.find_project()
-    if project is None:
-        raise Refused("no vibe-data-sci project here")
+    project = start(a)
     brief = state.read_brief(project, a.flow) or {}
     for k in ("target", "task_type", "metric", "success_threshold"):
         if brief.get(k) in (None, "") or "待填" in str(brief.get(k)):
             raise Refused(f"task_brief.md lacks {k}; finish stage 0 first")
-    feats = Path(a.features) if a.features else project / "data/interim" / a.flow / "features" / "train.parquet"
-    feats = feats if feats.is_absolute() else project / feats
+    if a.smoke:  # smoke_test.py passes its temporary features file
+        feats = Path(a.features)
+    else:
+        feats = features_path(project, a.flow, a.features)
     if "holdout" in str(feats).lower():
         raise Refused("training never reads the holdout set")
     # The dummy baseline ignores the features, so image paths and texts are fine for it.
@@ -235,12 +292,7 @@ def run(a) -> dict:
     flow = state.get_flow(data, a.flow)
     if flow["stage"] != "6":
         raise Refused(f"flow {a.flow} is in stage {flow['stage']}; modeling rounds run in stage 6")
-    smoke_p = project / "logs" / f"smoke_{a.flow}.json"
-    smoke = json.loads(smoke_p.read_text()) if smoke_p.exists() else {}
-    if not smoke.get("ok"):
-        raise Refused("no passing smoke test; run smoke_test.py first (a full run never starts after a failed or missing smoke test)")
-    if smoke.get("src_hashes") != src_hashes(project):
-        raise Refused("src/ changed after the last smoke test; rerun smoke_test.py")
+    require_smoke(project, a.flow)
     rounds = read_rounds(project, a.flow)
     max_rounds = int(brief.get("max_rounds", 10))
     if a.round != len(rounds) + 1:
@@ -293,23 +345,19 @@ def run(a) -> dict:
         "checkpoint": str((ck / "model.joblib").relative_to(project)), "features": meta["features"],
         "seconds": round(time.time() - t0, 1), "finished_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
-    rp = project / "experiments" / a.flow / "rounds.jsonl"
-    rp.parent.mkdir(parents=True, exist_ok=True)
-    with rp.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    status = write_status(project, a.flow, brief, rounds + [rec])
+    status = finish_round(project, a.flow, brief, rounds, rec)
     progress(project, f"{a.flow} round {a.round} {a.model} done: {brief['metric']}={rec['cv']['mean']:.4f}±{rec['cv']['std']:.4f}; stop={status['stop']}")
     return {"round": rec, "status": status}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Train one modeling round with cross-validation (stage 6).")
-    ap.add_argument("--flow", required=True)
+    ap.add_argument("--flow", help="default: the executor's flow")
     ap.add_argument("--round", type=int)
     ap.add_argument("--model", choices=["dummy", "logreg", "ridge", "linear", "hgb", "rf"])
     ap.add_argument("--params", help="JSON object of model parameters")
     ap.add_argument("--change", help="what this round changes, in one line")
-    ap.add_argument("--features", help="default: data/interim/<flow>/features/train.parquet")
+    ap.add_argument("--features", help="an output of a successful run (default: the latest run's features.parquet)")
     ap.add_argument("--folds", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--smoke", action="store_true", help="fit on a small slice and log nothing (smoke_test.py)")
@@ -319,7 +367,7 @@ def main() -> int:
         if not a.smoke and (a.round is None or a.model is None):
             raise Refused("--round and --model are required")
         out = run(a)
-    except (Refused, state.StateError) as e:
+    except (Refused, executor.Refused, state.StateError) as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 1
     except Exception as e:

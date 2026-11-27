@@ -7,8 +7,11 @@ src/analyze.py on the confirmation set instead and checks the named estimate
 
 Refuses when: the flow is not in stage 7; its route is analysis and it has no parent;
 logs/holdout_access.jsonl already has a record for the flow (any status: the
-test set is used once, SPEC 5); the smoke test record is missing, failed, or
-older than src/; the best round has no checkpoint.
+test set is used once, SPEC 5); the flow's latest smoke test run is missing,
+failed, or older than src/; the best round has no checkpoint; the best checkpoint
+or a file of checkpoints/<flow>/pipeline/ does not match the successful executor
+run that wrote it (DECISIONS 142). Rounds, status and the smoke test come from
+the executor's run records (scripts/run.py).
 
 How the model is applied without letting agent code see the test target
 (MANIFEST: it executes no code passed in by the agent):
@@ -257,8 +260,7 @@ def forecast_baselines(project: Path, flow: str, brief: dict, train_df, test) ->
     import backtest
     tcol, target = brief["time_column"], brief["target"]
     hist = train_df.assign(**{tcol: pd.to_datetime(train_df[tcol])}).sort_values(tcol)[target].to_numpy()
-    rp = project / "experiments" / flow / "rounds.jsonl"
-    seasons = [json.loads(l).get("season") for l in rp.read_text().splitlines() if l.strip()] if rp.exists() else []
+    seasons = [r.get("season") for r in executor.rounds(project, flow)]
     season = next((x for x in seasons if x), None)
     out = {}
     for kind in ("naive", "seasonal_naive"):
@@ -287,6 +289,20 @@ def baseline_score(brief: dict, train_df, y_test) -> dict:
     return s
 
 
+def verify_provenance(project: Path, checkpoint: str, state_dir: Path) -> None:
+    """The model and the pipeline state must be what successful executor runs wrote (DECISIONS 142)."""
+    rec = executor.produced_by(project, checkpoint)
+    if rec is None:
+        raise Refused(f"{checkpoint} is not the file a successful executor run wrote; retrain the round through run.py")
+    ck_dir = str(Path(checkpoint).parent) + "/"
+    for rel in rec.get("outputs") or {}:
+        if rel.startswith(ck_dir) and not executor.output_ok(project, rec, rel):
+            raise Refused(f"{rel} changed after run {rec['run_id']} wrote it")
+    for p in sorted(state_dir.rglob("*")) if state_dir.is_dir() else []:
+        if p.is_file() and executor.produced_by(project, str(p.relative_to(project))) is None:
+            raise Refused(f"{p.relative_to(project)} is not what a successful executor run wrote; refit the pipeline through run.py")
+
+
 def run(a) -> dict:
     import pandas as pd
     project = Path(a.project).resolve() if a.project else state.find_project()
@@ -305,18 +321,17 @@ def run(a) -> dict:
     if not split.exists() or not test_p.exists():
         raise Refused(f"flow {a.flow} has no sealed test set")
     srec = json.loads(split.read_text())
-    status_p = project / "experiments" / a.flow / "status.json"
-    status = json.loads(status_p.read_text()) if status_p.exists() else {}
+    status = executor.status(project, a.flow)
     if not status.get("best_checkpoint") or not (project / status["best_checkpoint"]).exists():
-        raise Refused("experiments/<flow>/status.json names no best checkpoint; finish stage 6")
-    smoke_p = project / "logs" / f"smoke_{a.flow}.json"
-    smoke = json.loads(smoke_p.read_text()) if smoke_p.exists() else {}
+        raise Refused("no successful trainer run names a best checkpoint; finish stage 6")
+    smoke = executor.smoke(project, a.flow)
     sys.path.insert(0, str(PLUGIN_ROOT / "skills/model-training/scripts"))
     import train
     if not smoke.get("ok") or smoke.get("src_hashes") != train.src_hashes(project):
-        raise Refused("the smoke test is missing, failed, or older than src/; run smoke_test.py")
+        raise Refused("the latest smoke test run is missing, failed, or older than src/; run smoke_test.py through run.py")
     model = project / status["best_checkpoint"]
     state_dir = project / "checkpoints" / a.flow / "pipeline"
+    verify_provenance(project, status["best_checkpoint"], state_dir)
     py = sys.executable
     dev = pd.read_parquet(project / srec["train_file"])
     target = brief["target"]

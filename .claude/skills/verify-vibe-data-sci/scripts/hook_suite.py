@@ -409,6 +409,90 @@ expect("a file outside the project is refused", r.returncode, 2)
 r, _ = xrun(str(REPO/"scripts/state.py"))
 expect("a plugin script that is not executor-only is refused", r.returncode, 2)
 
+print("== executor end to end: split, pipeline, smoke, trainers, evaluation, notebook (DECISIONS 141, 142)")
+X = Path(tempfile.mkdtemp(prefix="vds-e2e-", dir=WORK)); work = WORK
+for d in ("logs", "src", "notebooks", "data/raw"): (X/d).mkdir(parents=True)
+shutil.copy(REPO/"templates/workflow_state.json", X/"logs/workflow_state.json")
+
+def sp(*a, py="python3"):
+    r = subprocess.run([py if py != "d" else DPY, *map(str, a)], capture_output=True, text=True, env=env, cwd=X)
+    return r
+sp(REPO/"scripts/state.py", "--project", X, "new-flow", "--entry", "A", "--flow", "a1")
+def stage(s):
+    d = json.loads((X/"logs/workflow_state.json").read_text()); d["flows"]["a1"]["stage"] = s; d["flows"]["a1"]["route"] = "tabular"
+    d["flows"]["a1"].setdefault("history", []).append({"stage": s, "entered_at": "1970-01-01T00:00:00+00:00"})
+    (X/"logs/workflow_state.json").write_text(json.dumps(d))
+b = {"goal": "g", "task_type": "binary", "target": "y", "positive_class": 1, "metric": "roc_auc", "direction": "max",
+     "success_threshold": 0.99, "constraints": "none", "max_rounds": 10}
+(X/"task_brief.md").write_text("<!-- vds-brief:begin -->\n```json\n" + json.dumps(b) + "\n```\n<!-- vds-brief:end -->\n")
+subprocess.run([DPY, "-c", "import sys,pandas as pd;from sklearn.datasets import make_classification as m;X,y=m(400,6,random_state=0);d=pd.DataFrame(X,columns=[f'f{i}' for i in range(6)]);d['y']=y;d.to_csv(sys.argv[1],index=False)", str(work/"src.csv")], check=True)
+r = sp(REPO/"skills/data-access/scripts/snapshot.py", "--project", X, "--name", "s", "--source-type", "csv", "--location", work/"src.csv", py="d")
+
+stage("4")
+r = sp(REPO/"skills/model-training/scripts/split.py", "--project", X, "--flow", "a1", "--snapshot", "data/raw/s.parquet", "--keep-duplicates", py="d")
+
+stage("5")
+(X/"src/pipeline.py").write_text('''import argparse, json, os, pandas as pd
+ap = argparse.ArgumentParser(); ap.add_argument("mode"); ap.add_argument("--input"); ap.add_argument("--out"); ap.add_argument("--state-dir"); a = ap.parse_args()
+df = pd.read_parquet(a.input); os.makedirs(a.state_dir, exist_ok=True)
+cols = [c for c in df.columns if c.startswith("f")]
+if a.mode == "fit":
+    json.dump({"mean": df[cols].mean().to_dict()}, open(os.path.join(a.state_dir, "s.json"), "w"))
+st = json.load(open(os.path.join(a.state_dir, "s.json")))
+out = df[cols] - pd.Series(st["mean"])
+if "y" in df.columns: out["y"] = df["y"]
+out.to_parquet(a.out, index=False)
+''')
+(X/"src/predict.py").write_text('''import argparse, sys, joblib, pandas as pd, subprocess
+sys.path.insert(0, "''' + str(REPO/"skills/model-training/scripts") + '''")
+ap = argparse.ArgumentParser(); ap.add_argument("--input"); ap.add_argument("--output"); ap.add_argument("--model"); ap.add_argument("--state-dir"); a = ap.parse_args()
+import tempfile, os
+t = tempfile.mkdtemp(); subprocess.run([sys.executable, "src/pipeline.py", "transform", "--input", a.input, "--out", t + "/f.parquet", "--state-dir", a.state_dir], check=True)
+m = joblib.load(a.model); X = pd.read_parquet(t + "/f.parquet")[m["features"]]
+p = pd.DataFrame({"prediction": m["model"].predict(X)})
+for i, c in enumerate(m["model"].classes_): p[f"proba_{c}"] = m["model"].predict_proba(X)[:, i]
+p.to_parquet(a.output, index=False)
+''')
+RUN = REPO/"scripts/run.py"; T = REPO/"skills/model-training/scripts"
+def ex(*a):
+    r = subprocess.run([DPY, RUN, "--project", X, "--flow", "a1", *map(str, a)], capture_output=True, text=True, env=env, cwd=X)
+    last = [l for l in r.stdout.splitlines() if l.startswith('{"run_id"')]
+    return r.returncode, (json.loads(last[-1]) if last else {}), r
+results = {}
+results["direct_train_refused"] = sp(T/"train.py", "--flow", "a1", "--round", "1", "--model", "dummy", "--change", "x", py="d").returncode != 0
+results["fit"] = ex("src/pipeline.py", "fit", "--input", "data/interim/a1/train.parquet", "--out", "{run_dir}/features.parquet", "--state-dir", "checkpoints/a1/pipeline")[0]
+results["smoke"] = ex(T/"smoke_test.py", "--flow", "a1")[0]
+stage("6")
+results["r1"] = ex(T/"train.py", "--flow", "a1", "--round", "1", "--model", "dummy", "--change", "baseline")[0]
+results["r2"] = ex(T/"train.py", "--flow", "a1", "--round", "2", "--model", "hgb", "--change", "trees")[0]
+(X/"experiments/a1/nn.yaml").write_text("hidden_sizes: [16]\nepochs: 2\npatience: 1\nbatch_size: 64\ndevice: auto\n")
+rc, rec, r = ex(T/"train_torch.py", "--flow", "a1", "--round", "3", "--config", "experiments/a1/nn.yaml", "--change", "mlp", "--folds", "2")
+results["r3_torch"] = rc; results["torch_progress"] = (X/rec.get("run_dir", "x")/"progress.md").exists() if rec else False
+show = json.loads(subprocess.run([DPY, RUN, "--project", X, "--flow", "a1", "--show"], capture_output=True, text=True).stdout)
+results["rounds"] = [x["round"] for x in show["rounds"]]; results["stop"] = show["status"].get("stop")
+sys.path.insert(0, str(REPO/"scripts")); import check_stage
+results["stage6_failures"] = check_stage.check(X, "a1")["failures"]
+stage("7")
+best = X/show["status"]["best_checkpoint"]; orig = best.read_bytes(); os.chmod(best, 0o644); best.write_bytes(orig + b"0")
+r = sp(REPO/"scripts/evaluate_holdout.py", "--project", X, "--flow", "a1", py="d")
+results["tampered_checkpoint_refused"] = (r.returncode, "successful executor run" in r.stdout, (X/"logs/holdout_access.jsonl").exists())
+best.write_bytes(orig)
+r = sp(REPO/"scripts/evaluate_holdout.py", "--project", X, "--flow", "a1", py="d"); o = json.loads(r.stdout)
+results["eval"] = (r.returncode, o.get("status"), o.get("error"))
+stage("8")
+(X/"notebooks/a1.py").write_text("# %%\nimport json\nm = json.load(open('reports/a1/test_metrics.json'))\nprint(m['value'])\n")
+rc, rec, r = ex("notebooks/a1.py"); results["nb"] = rc
+sp(REPO/"scripts/state.py", "--project", X, "add-artifact", "--flow", "a1", "--path", "notebooks/a1.ipynb")
+results["stage8_failures"] = [f for f in check_stage.check(X, "a1")["failures"] if "notebook" in f or "a1.py" in f or "ipynb" in f]
+rc, rec, r = ex("--timeout", "2", "-c", "import time; time.sleep(60)")
+results["timeout_recorded"] = (rc != 0, (rec or {}).get("exit_code"))
+for k, want in [("direct_train_refused", True), ("fit", 0), ("smoke", 0), ("r1", 0), ("r2", 0), ("r3_torch", 0), ("torch_progress", True),
+                ("rounds", [1, 2, 3]), ("stage6_failures", ["no stop condition holds yet (success, two rounds without improvement, or max_rounds)"]),
+                ("tampered_checkpoint_refused", (1, True, False)), ("eval", (0, "ok", None)), ("nb", 0), ("stage8_failures", []),
+                ("timeout_recorded", (True, -15))]:
+    got = results.get(k)
+    expect(f"e2e {k}", tuple(got) if isinstance(got, tuple) else got, want)
+
 print("FAILURES:", fails)
 if not fails and not args.keep and not args.work:
     shutil.rmtree(WORK, ignore_errors=True)

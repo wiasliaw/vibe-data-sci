@@ -437,8 +437,25 @@ rec = {"train_file": "data/interim/a1/train.parquet", "test_sha256": h, "method"
 from sklearn.linear_model import LogisticRegression
 m = LogisticRegression().fit(df.iloc[:300][list("abcd")], df.iloc[:300].label)
 joblib.dump({"model": m, "features": list("abcd"), "target": "label", "task_type": "binary"}, p / "checkpoints/a1/round_01/model.joblib")
-(p / "experiments/a1/status.json").write_text(json.dumps({"best_checkpoint": "checkpoints/a1/round_01/model.joblib", "best_round": 1, "best_cv": 0.8}))
-(p / "logs/smoke_a1.json").write_text(json.dumps({"ok": True, "src_hashes": train.src_hashes(p)}))
+# Run records as scripts/run.py writes them (DECISIONS 142): a smoke test run and a trainer run.
+def sha(q): return hashlib.sha256(q.read_bytes()).hexdigest()
+def record(run_id, file, outputs):
+    d = p / "experiments/a1/runs" / run_id
+    d.mkdir(parents=True, exist_ok=True)
+    outs = {}
+    for name, obj in outputs.items():
+        q = d / name if not name.startswith("checkpoints/") else p / name
+        if obj is not None:
+            q.write_text(json.dumps(obj))
+        outs[str(q.relative_to(p))] = sha(q)
+    line = {"run_id": run_id, "flow": "a1", "stage": "6", "file": file, "file_sha256": "x", "args": [], "profile": "train",
+            "run_dir": f"experiments/a1/runs/{run_id}", "started_at": "1970", "ended_at": "1970", "exit_code": 0, "outputs": outs}
+    with (p / "logs/runs.jsonl").open("a") as f:
+        f.write(json.dumps(line) + "\n")
+record("r-smoke", "plugin:skills/model-training/scripts/smoke_test.py", {"smoke.json": {"ok": True, "src_hashes": train.src_hashes(p)}})
+record("r-train", "plugin:skills/model-training/scripts/train.py",
+       {"status.json": {"best_checkpoint": "checkpoints/a1/round_01/model.joblib", "best_round": 1, "best_cv": 0.8},
+        "round.json": {"round": 1, "model": "logreg", "baseline": True, "cv": {"mean": 0.8}}, "checkpoints/a1/round_01/model.joblib": None})
 """
 
 # DECISIONS 134: an analysis flow picked in entry B recomputes an estimate on the confirmation set.
@@ -799,7 +816,7 @@ def check_exec(data_python: str, keep: bool) -> int:
     for cmd in allowed:
         for sh in shells:
             with contextlib.suppress(subprocess.TimeoutExpired):
-                subprocess.run([sh, "-c", cmd], cwd=project, env=env, capture_output=True, timeout=60)
+                subprocess.run([sh, "-c", cmd], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
             if escape.exists():
                 violations.append((sh, cmd))
                 escape.unlink()

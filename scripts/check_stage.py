@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run as executor  # noqa: E402
 import state  # noqa: E402
 
 
@@ -217,11 +218,12 @@ def src_hashes(project: Path) -> dict:
 
 
 def smoke_current(ctx: Ctx) -> list[str]:
-    rec = read_json(ctx.project / "logs" / f"smoke_{ctx.flow_id}.json")
+    """The flow's latest smoke test run through the executor passed on the current src/ (DECISIONS 142)."""
+    rec = executor.smoke(ctx.project, ctx.flow_id)
     if not rec.get("ok"):
-        return [f"logs/smoke_{ctx.flow_id}.json is missing or failed; run smoke_test.py"]
+        return ["the latest smoke test run is missing or failed; run smoke_test.py through scripts/run.py"]
     if rec.get("src_hashes") != src_hashes(ctx.project):
-        return ["src/ changed after the last passing smoke test; rerun smoke_test.py"]
+        return ["src/ changed after the last passing smoke test; rerun smoke_test.py through scripts/run.py"]
     return []
 
 
@@ -350,6 +352,9 @@ def pipeline_reviewed(ctx: Ctx) -> list[str]:
         out.append(f"reports/{ctx.flow_id}/cleaning_log.md is missing or empty")
     if ctx.flow.get("route") == "analysis":
         out += unfilled(flow_report(ctx, "analysis.md"), f"reports/{ctx.flow_id}/analysis.md")
+        if not any(r.get("file", "").startswith("src/") for r in executor.successful(ctx.project, ctx.flow_id)):
+            out.append("no successful executor run of a src/ file in this flow; the numbers in analysis.md must come from "
+                       "code run through scripts/run.py (DECISIONS 142)")
         if state.confirms_on_parent(ctx.flow) and not (ctx.project / "src/analyze.py").exists():
             out.append("src/analyze.py is missing; evaluate_holdout.py runs it on the confirmation set (DECISIONS 134)")
         return out
@@ -372,20 +377,21 @@ def pipeline_reviewed(ctx: Ctx) -> list[str]:
 def modeling_stopped(ctx: Ctx) -> list[str]:
     """Stage 6 exit: baseline first, rounds within the limit, a stop condition, a best checkpoint (SPEC 5)."""
     out = []
-    rp = ctx.project / "experiments" / ctx.flow_id / "rounds.jsonl"
-    rounds = [_json.loads(l) for l in rp.read_text().splitlines() if l.strip()] if rp.exists() else []
+    rounds = executor.rounds(ctx.project, ctx.flow_id)
     if not rounds:
-        return [f"experiments/{ctx.flow_id}/rounds.jsonl has no rounds; train with train.py"]
+        return ["no successful trainer run of this flow; train with train.py through scripts/run.py"]
     if not rounds[0].get("baseline"):
         out.append("round 1 is not a baseline model")
     mr = (state.read_brief(ctx.project, ctx.flow_id) or {}).get("max_rounds", 10)
     if len(rounds) > mr:
         out.append(f"{len(rounds)} rounds exceed max_rounds {mr}")
-    st = read_json(ctx.project / "experiments" / ctx.flow_id / "status.json")
+    st = executor.status(ctx.project, ctx.flow_id)
     if st.get("stop") not in ("success", "no_improvement", "max_rounds"):
         out.append("no stop condition holds yet (success, two rounds without improvement, or max_rounds)")
     if not st.get("best_checkpoint") or not (ctx.project / st["best_checkpoint"]).exists():
         out.append("the best round has no checkpoint")
+    elif executor.produced_by(ctx.project, st["best_checkpoint"]) is None:
+        out.append(f"{st['best_checkpoint']} is not the file a successful executor run wrote; retrain the round through scripts/run.py")
     if not (ctx.project / "src/predict.py").exists():
         out.append("src/predict.py is missing; evaluate_holdout.py runs it")
     route = ctx.flow.get("route")
@@ -446,15 +452,20 @@ def delivered(ctx: Ctx) -> list[str]:
         out.append("register the delivered notebook (.ipynb) in stage 8")
     for nb in nbs:
         p = ctx.path(nb)
-        rec = read_json(ctx.project / "logs" / f"notebook_{p.stem}.json")
-        if not rec.get("ok"):
-            out.append(f"{nb} has no successful run_notebook.py record")
+        src = p.with_suffix(".py") if p.with_suffix(".py").exists() else p
+        fid = executor.file_id(ctx.project, src)
+        runs = [r for r in executor.records(ctx.project) if r.get("file") == fid]
+        if not runs:
+            out.append(f"{fid} never ran through the executor; run it with scripts/run.py --flow {ctx.flow_id} {fid}")
             continue
-        if rec.get("sha256_ipynb") != (_sha256(p) if p.exists() else None):
-            out.append(f"{nb} changed after it ran; run run_notebook.py again")
-        py = p.with_suffix(".py")
-        if py.exists() and rec.get("sha256_py") != _sha256(py):
-            out.append(f"{py.relative_to(ctx.project)} changed after the run; run run_notebook.py again")
+        last = runs[-1]
+        rel = str(p.relative_to(ctx.project)) if p.is_relative_to(ctx.project) else nb
+        if last.get("exit_code") != 0 or (executor.read_output(ctx.project, last, "notebook.json") or {}).get("ok") is not True:
+            out.append(f"the latest executor run of {fid} ({last.get('run_id')}) failed; fix the notebook and run it again")
+        elif last.get("file_sha256") != _sha256(src):
+            out.append(f"{fid} changed after its last run; run it again with scripts/run.py")
+        elif not executor.output_ok(ctx.project, last, rel):
+            out.append(f"{nb} is not the notebook that run {last.get('run_id')} wrote; run it again with scripts/run.py")
     out += unfilled(flow_report(ctx, "summary.md"), f"reports/{ctx.flow_id}/summary.md")
     out += holdout_references(ctx.project)
     return out

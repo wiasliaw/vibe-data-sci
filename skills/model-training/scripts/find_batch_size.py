@@ -229,7 +229,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Find the largest batch size that fits in device memory.")
     ap.add_argument("--config", help="nn_config.yaml (default values when omitted)")
     ap.add_argument("--framework", required=True, choices=["torch", "tensorflow"])
-    ap.add_argument("--flow", help="use data/interim/<flow>/features/train.parquet and the task brief's target")
+    ap.add_argument("--flow", help="use the flow's latest features.parquet from a successful executor run and the task brief's target")
     ap.add_argument("--data", help="a numeric parquet file (when no flow exists yet)")
     ap.add_argument("--target", help="target column of --data")
     ap.add_argument("--hidden", help="override hidden_sizes, e.g. 8192,8192")
@@ -237,6 +237,7 @@ def main() -> int:
     ap.add_argument("--project", default=".")
     a = ap.parse_args()
     import pandas as pd
+    import run as executor
     import state
     project = Path(a.project).resolve()
     try:
@@ -247,7 +248,9 @@ def main() -> int:
             cfg["batch_size"] = a.batch_size
         if a.flow:
             brief = state.read_brief(project, a.flow) or {}
-            path, target = project / "data/interim" / a.flow / "features/train.parquet", brief.get("target")
+            path, target = executor.latest_output(project, a.flow, "features.parquet"), brief.get("target")
+            if path is None:
+                raise ValueError("no successful executor run of this flow wrote features.parquet")
         else:
             if not a.data or not a.target:
                 raise ValueError("give --flow, or --data and --target")

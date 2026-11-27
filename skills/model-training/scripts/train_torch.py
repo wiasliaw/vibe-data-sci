@@ -18,15 +18,16 @@ Checkpoints and resume: every epoch writes checkpoints/<flow>/round_<N>/fold_<k>
 epoch_<e>.pt (model, optimizer, early-stopping state, RNG); the last two epochs
 and best.pt are kept. Rerunning the same command after an interruption resumes
 each unfinished fold from its last epoch; finished folds are skipped. The
-round record lists every resume (`resumed`). logs/progress.md gets one line per
+round record lists every resume (`resumed`). The run dir's progress.md gets one line per
 epoch with the GPU sample from gpu_monitor.py. Long runs go to the background
 (run_in_background) and are watched through that file.
 
-Writes the same files as train.py: experiments/<flow>/rounds.jsonl,
-experiments/<flow>/status.json, checkpoints/<flow>/round_<N>/model.joblib.
+Writes the same files as train.py: round.json and status.json in the run dir,
+checkpoints/<flow>/round_<N>/model.joblib.
 The model file holds a TorchTabularModel with predict() and predict_proba();
 src/predict.py must put this script's folder on sys.path before joblib.load.
 
+Runs only through the executor (DECISIONS 141): <py> scripts/run.py --flow ID train_torch.py ...
 Usage: train_torch.py --flow ID --round N --config FILE --change "..." [--features FILE] [--folds 5]
 Prints the round result as JSON. Exit 1 with {"error": ...} on refusal or failure.
 """
@@ -227,14 +228,12 @@ def wrapper_from(ck: Path, cfg, n_in, n_out, task_type, classes) -> TorchTabular
 def run(a) -> dict:
     import joblib
     import numpy as np
-    project = Path(a.project).resolve() if a.project else state.find_project()
+    project = train.start(a)
     brief = state.read_brief(project, a.flow) or {}
     flow = state.get_flow(state.load_state(project), a.flow)
     if flow["stage"] != "6":
         raise train.Refused(f"flow {a.flow} is in stage {flow['stage']}; modeling rounds run in stage 6")
-    smoke = json.loads((project / "logs" / f"smoke_{a.flow}.json").read_text()) if (project / "logs" / f"smoke_{a.flow}.json").exists() else {}
-    if not smoke.get("ok") or smoke.get("src_hashes") != train.src_hashes(project):
-        raise train.Refused("no passing smoke test for the current src/; run smoke_test.py first")
+    train.require_smoke(project, a.flow)
     rounds = train.read_rounds(project, a.flow)
     if a.round != len(rounds) + 1:
         raise train.Refused(f"next round is {len(rounds) + 1}, got --round {a.round}")
@@ -245,8 +244,7 @@ def run(a) -> dict:
     if not a.change:
         raise train.Refused("--change must say what this round changes")
     cfg = fbs.load_config(a.config)
-    feats = Path(a.features) if a.features else project / "data/interim" / a.flow / "features/train.parquet"
-    feats = feats if feats.is_absolute() else project / feats
+    feats = train.features_path(project, a.flow, a.features)
     X_df, y = train.load_xy(feats, brief["target"])
     X = X_df.to_numpy(dtype="float32")
     task = brief["task_type"]
@@ -298,16 +296,14 @@ def run(a) -> dict:
         "memory_trial": trial, "checkpoint": str((ck / "model.joblib").relative_to(project)), "features": meta["features"],
         "seconds": round(time.time() - t0, 1), "finished_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
     }
-    with (project / "experiments" / a.flow / "rounds.jsonl").open("a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    status = train.write_status(project, a.flow, brief, rounds + [rec])
+    status = train.finish_round(project, a.flow, brief, rounds, rec)
     train.progress(project, f"{a.flow} round {a.round} mlp (torch, {device}) done: {brief['metric']}={rec['cv']['mean']:.4f}±{rec['cv']['std']:.4f}; stop={status['stop']}")
     return {"round": rec, "status": status}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Train one PyTorch neural-network round with cross-validation (stage 6).")
-    ap.add_argument("--flow", required=True)
+    ap.add_argument("--flow", help="default: the executor's flow")
     ap.add_argument("--round", type=int, required=True)
     ap.add_argument("--config", required=True, help="nn_config.yaml for this round")
     ap.add_argument("--change", required=True)

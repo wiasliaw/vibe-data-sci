@@ -206,6 +206,23 @@
 
 ---
 
+## [ ] M10 執行器修正：草稿程式的來源與唯讀指令清單
+
+依 DECISIONS 149 到 155。
+
+- 沙盒拒絕讀寫 `/private/tmp`；`TMPDIR`、`MPLCONFIGDIR`、`IPYTHONDIR` 指到 `$VDS_RUN_DIR/.tmp`，不列入 `outputs`，執行結束後刪除（149、150）
+- `${project}/tmp/` 是草稿程式的位置：`Write` 可以寫，沙盒只能讀；`scaffold.py` 建立它；技能寫明用法（151）
+- `run.py` 執行前把被執行的檔案複製到輸出資料夾，`file_sha256` 在執行前計算（152）
+- `guard_state.py` 擋下檔案工具在專案外建立或修改 `.py`（153）
+- `guard_exec.py`、`guard_state.py` 的唯讀清單移除 `sort`、`uniq`、`tree`；形式驗證 `exec` 產生器加入這些寫法與一個突變（154）
+- `hook_suite.py` 新增函式庫探測（155）
+
+**驗收**：全部評測任務在同一個程式版本上第一次或第二次嘗試通過，不穩定不算通過；評測專案中沒有任何 `run.py -c "exec(open(...))"` 讀取專案外的程式；`hook_suite.py`、形式驗證與全部突變都通過。
+
+完成紀錄：
+
+---
+
 ## 第一版之後
 
 - 1.1：音訊模型

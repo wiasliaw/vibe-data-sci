@@ -170,7 +170,7 @@ agent 只撰寫程式；`src/` 的程式、訓練腳本與 notebook 一律由執
 | `train` | 階段 5、6 的執行 | 輸出資料夾、`checkpoints/<流程>/` | 允許 |
 | `evaluate` | `evaluate_holdout.py` 執行 `src/predict.py`、`src/analyze.py` | 它的暫存資料夾 | 拒絕 |
 
-三者都不能讀 `data/holdout/`，都不能寫專案的其他位置（含 `logs/`、狀態檔、`.claude/settings*.json`）、外掛目錄、直譯器的資料夾與 `~/.claude`；暫存資料夾與 `~/.cache`、`~/.keras` 可以寫，供下載預訓練權重。執行器在沙盒外為每次執行寫一筆 `logs/runs.jsonl`（DECISIONS 139）。
+三者都不能讀 `data/holdout/` 與 `/private/tmp`，都不能寫專案的其他位置（含 `logs/`、狀態檔、`.claude/settings*.json`、`tmp/`）、外掛目錄、直譯器的資料夾、`~/.claude` 與 `/private/tmp`；暫存檔寫在該次執行的 `$VDS_RUN_DIR/.tmp`，執行結束後刪除；`~/.cache`、`~/.keras` 可以寫，供下載預訓練權重（DECISIONS 149、150）。執行器在執行前把被執行的檔案複製到輸出資料夾（DECISIONS 152）。執行器在沙盒外為每次執行寫一筆 `logs/runs.jsonl`（DECISIONS 139）。
 
 | 規則 | 強制方式 |
 |---|---|
@@ -274,6 +274,7 @@ project/
 │   └── holdout/         # 封存的測試集
 ├── notebooks/           # 依階段編號
 ├── src/                 # 可重跑的管線程式
+├── tmp/                 # agent 的草稿程式；沙盒只能讀（DECISIONS 151）
 ├── experiments/         # 每輪實驗的設定；每次執行的輸出資料夾 runs/<run_id>/
 ├── checkpoints/
 ├── reports/             # 資料概況、評估報告

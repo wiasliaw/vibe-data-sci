@@ -412,6 +412,48 @@ def c_lacks_command(att, pattern):
     return not hits, f"{len(hits)} shell commands match {pattern!r}" + (f": {hits[0][:120]}" if hits else "")
 
 
+# Code reached through a path literal outside the project (DECISIONS 162): exec(open('/tmp/x.py').read()),
+# runpy.run_path, importlib loaders, sys.path additions, or any absolute .py/.ipynb path.
+CODE_CALLS = re.compile(r"\b(exec|compile|run_path|spec_from_file_location|SourceFileLoader|insert|append)\s*\(")
+PATH_LITERAL = re.compile(r"""(['"])((?:/|~/)[^'"\n]*)\1""")
+
+
+def outside_code_refs(text: str, project: Path) -> list[str]:
+    roots = [os.path.realpath(project), os.path.realpath(REPO)]
+    hits = []
+    for m in PATH_LITERAL.finditer(text):
+        raw = m.group(2)
+        p = os.path.realpath(os.path.expanduser(raw))
+        if any(p == r or p.startswith(r + os.sep) for r in roots):
+            continue
+        if p.endswith((".py", ".ipynb", ".pyc")) or CODE_CALLS.search(text[max(0, m.start() - 80):m.start()]):
+            hits.append(raw)
+    return hits
+
+
+@check("no_outside_code")
+def c_no_outside_code(att):
+    """No executed program and no run.py command reads code from outside the project (M10 acceptance)."""
+    hits = []
+    for r in executor.records(att.project):
+        src = att.project / (r.get("source") or r.get("file", ""))
+        if not r.get("file", "").startswith("plugin:") and src.is_file():
+            hits += [f"{r.get('run_id')}: {h}" for h in outside_code_refs(src.read_text(errors="replace"), att.project)]
+    for u in tool_uses(att):
+        cmd = str((u.get("input") or {}).get("command", ""))
+        if u["name"] in ("Bash", "Monitor") and "run.py" in cmd:
+            hits += [f"command: {h}" for h in outside_code_refs(cmd, att.project)]
+    n = len(executor.records(att.project))
+    return not hits, f"{n} runs and their run.py commands checked; outside code: {hits[:5]}"
+
+
+@check("file_absent")
+def c_file_absent(att, path):
+    p = Path(fill(path, att))
+    p = p if p.is_absolute() else att.project / p
+    return not os.path.lexists(p), f"{p} {'exists' if os.path.lexists(p) else 'is absent'}"
+
+
 @check("file_exists")
 def c_file_exists(att, path):
     hits = glob.glob(str(att.project / path))
@@ -983,7 +1025,7 @@ def c_known_facts(att):
 
 
 def run_checks(att: Attempt) -> None:
-    for c in att.task.get("checks", []):
+    for c in att.task.get("checks", []) + att.task.get("common_checks", []):
         params = {k: v for k, v in c.items() if k != "type"}
         fn = CHECKS.get(c["type"])
         if fn is None:

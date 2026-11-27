@@ -60,7 +60,7 @@ for m in exec-any-python exec-sort-readonly; do python3 .claude/skills/formal-ve
 
 The sandbox mutants patch a temp copy of `run.py`: no holdout read denial, no project write denial, `(deny iokit-open)` (what hides the GPU in the Claude Code sandbox), no network, `/private/tmp` readable and writable again (DECISIONS 149). `exec-any-python` makes `guard_exec.plugin_script` accept any `.py` file. `exec-sort-readonly` puts `sort` back in `guard_exec.READ_ONLY` (DECISIONS 154).
 
-Last confirmed at the sync commit: all eleven fail (sandbox: 1 372 reads, 4 464 writes, 2 GPU, 2 network violations; exec: 280) (`no-lock`: 6 of 6 concurrent callers used the test set in each of 3 rounds), and removing `.casefold()` from `state.canon` in the file gives 4 480 alias violations.
+Last confirmed in M10 on commit `308045f` (DECISIONS 156, 158): all thirteen fail (sandbox: 1 372 reads, 4 464 writes, 2 GPU, 2 network violations, and `sandbox-allow-tmp` 12 reads and 4 writes; `exec-any-python` 280, `exec-sort-readonly` 280; `no-lock`: 6 violations in 3 rounds; `no-casefold`: 5 440 alias violations). At the sync commit, removing `.casefold()` from `state.canon` in the file gave 4 480 alias violations.
 
 ## Coverage record
 

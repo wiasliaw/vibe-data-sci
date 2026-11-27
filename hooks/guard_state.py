@@ -42,7 +42,7 @@ PROTECTED_NAMES = re.compile(
     re.IGNORECASE,
 )
 READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "wc", "jq", "grep", "rg", "ls", "stat", "file", "diff",
-                  "cd", "echo", "printf", "cut", "sort", "uniq", "column", "tr", "nl", "true", "pwd"}
+                  "cd", "echo", "printf", "cut", "column", "tr", "nl", "true", "pwd"}  # no sort, uniq: they write (DECISIONS 154)
 SEGMENT_SPLIT = re.compile(r"\|\||&&|[;|&\n]")
 
 

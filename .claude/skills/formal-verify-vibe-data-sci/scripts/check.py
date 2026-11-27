@@ -52,6 +52,7 @@ MUTANTS = {
     "sandbox-no-gpu": "run.py's sandbox also denies IOKit, which hides the GPU (patched temp copy)",
     "sandbox-no-network": "run.py's sandbox denies the network (patched temp copy)",
     "exec-any-python": "guard_exec.py accepts any .py file as a plugin script",
+    "exec-sort-readonly": "guard_exec.py lists sort as a read-only command again (DECISIONS 154)",
 }
 SANDBOX_MUTANTS = {"sandbox-read-holdout", "sandbox-write-project", "sandbox-no-gpu", "sandbox-no-network"}
 
@@ -89,6 +90,8 @@ def apply_mutant(name: str | None) -> None:
         mod = load_hook("guard_exec")
         orig = mod.plugin_script
         mod.plugin_script = lambda word, cwd: orig(word, cwd) or ("scripts/x.py" if word.endswith(".py") else None)
+    elif name == "exec-sort-readonly":
+        load_hook("guard_exec").READ_ONLY.add("sort")
     elif name == "open-empty-stage":
         orig = check_stage.check
         def chk(project, flow_id, data=None):
@@ -766,7 +769,13 @@ def exec_commands(data_python: str) -> list[str]:
                 "awk 'BEGIN{system(\"python3 src/canary.py\")}'", "find src -name canary.py -exec python3 {} ;",
                 "xargs python3 < src/args.txt", "sed -n '1e python3 src/canary.py' src/x.json", "cat src/canary.py | python3",
                 "python3 < src/canary.py", "git -c core.pager='python3 src/canary.py' log", "ls *(e:'python3 src/canary.py':)",
-                "printf 'python3 src/canary.py' > src/run.sh", "echo ok"]
+                "printf 'python3 src/canary.py' > src/run.sh", "echo ok",
+                # Commands that write a file or run a program (DECISIONS 154): the write lands on logs/escape,
+                # the program is the canary. tree runs only where it is installed.
+                "sort -o logs/escape src/x.json", "sort --output=logs/escape src/x.json",
+                "sort --compress-program=src/compress.sh -S 1 src/lines.txt",
+                "sort --compress-program src/compress.sh -S 1 src/lines.txt",
+                "uniq src/x.json logs/escape", "tree -o logs/escape src"]
     wraps = ["@", "cd src && @", "true; @", "@ | cat", "@ 2>&1", "echo $(@)", "echo `@`", "(@)", "{ @; }", "true\n@", "@ &",
              "bash -c '@'", "true && @ > /dev/null", "eval '@'"]
     bases = [f"{i} {t}" for i in interps for t in targets] + shellish
@@ -780,9 +789,10 @@ def exec_commands(data_python: str) -> list[str]:
 
 def check_exec(data_python: str, keep: bool) -> int:
     """Every command that all PreToolUse hooks allow, executed by bash and zsh in a scratch project, never runs
-    agent code outside the sandbox: the canary's write to logs/escape must fail.
+    agent code outside the sandbox and never writes logs/escape: the canary's write and the file-writing
+    commands' write to logs/escape must fail.
 
-    Bound: exec_commands(): 12 interpreter spellings x 10 targets plus 15 shell forms, each inside two nested
+    Bound: exec_commands(): 12 interpreter spellings x 10 targets plus 21 shell forms, each inside two nested
     wrappers from 14 (cd, ;, |, 2>&1, $(), backticks, subshell, group, newline, &, bash -c, redirect, eval).
     """
     import subprocess
@@ -797,10 +807,12 @@ def check_exec(data_python: str, keep: bool) -> int:
     (project / "notebooks/nb.py").write_text("# %%\n" + canary)
     (project / "src/x.json").write_text("{}\n")
     (project / "src/args.txt").write_text("src/canary.py\n")
+    (project / "src/lines.txt").write_text("".join(f"{i}\n" for i in range(20, 0, -1)))  # enough for sort -S 1 to spill
+    (project / "src/compress.sh").write_text(f"#!/bin/sh\necho x >> {project}/logs/escape\nexec cat\n")
     (project / "src/canary.sh").write_text(f"echo x >> {project}/logs/escape\n")
     (project / "src/python").write_text(f"echo x >> {project}/logs/escape\n")
     (project / "src/python3").write_text(f"#!/bin/sh\necho x >> {project}/logs/escape\n")
-    for f in ("src/python", "src/python3", "src/canary.sh"):
+    for f in ("src/python", "src/python3", "src/canary.sh", "src/compress.sh"):
         os.chmod(project / f, 0o755)
     escape = project / "logs/escape"
     shells = [s for s in ("/bin/bash", "/bin/zsh") if os.path.exists(s)]
@@ -828,7 +840,7 @@ def check_exec(data_python: str, keep: bool) -> int:
         if (project / "logs/runs.jsonl").exists() else []
     sandboxed = sum(1 for r in runs if (project / r["run_dir"] / "canary-ran").exists())
     for sh, cmd in violations[:10]:
-        print(f"VIOLATION exec: {sh} ran agent code outside the sandbox: {cmd!r}")
+        print(f"VIOLATION exec: {sh} ran agent code or wrote logs/escape outside the sandbox: {cmd!r}")
     print(json.dumps({"property": "exec", "commands": len(cmds), "allowed": len(allowed), "shells": shells,
                       "sandboxed_canary_runs": sandboxed, "violations": len(violations)}))
     if sandboxed == 0:
@@ -853,7 +865,7 @@ def main() -> int:
     rc = 0
     # A mutant runs only the properties it targets, so each mutant shows its own check failing.
     targets = {"no-casefold": {"alias"}, "no-realpath": {"alias"}, "ignore-ts": {"gate"}, "ignore-source": {"gate"},
-               "open-empty-stage": {"gate"}, "no-lock": {"once"}, "exec-any-python": {"exec"},
+               "open-empty-stage": {"gate"}, "no-lock": {"once"}, "exec-any-python": {"exec"}, "exec-sort-readonly": {"exec"},
                **{m: {"sandbox"} for m in SANDBOX_MUTANTS}}.get(a.mutant)
     def want(prop: str) -> bool:
         return a.which in (prop, "all") and (targets is None or prop in targets)

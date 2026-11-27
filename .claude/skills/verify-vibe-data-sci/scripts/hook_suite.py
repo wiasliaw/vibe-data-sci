@@ -126,6 +126,8 @@ for tool, ti, want in [
     ("Bash", {"command":"cp /tmp/x logs/workflow_state.json"}, 2),
     ("Bash", {"command":"echo x >> logs/user_prompts.jsonl"}, 2),
     ("Bash", {"command":"sed -i '' s/true/false/ .claude/settings.json"}, 2),
+    ("Bash", {"command":"sort -o logs/runs.jsonl /etc/hosts"}, 2),
+    ("Bash", {"command":"uniq /etc/hosts logs/runs.jsonl"}, 2),
     ("Bash", {"command":"cat logs/workflow_state.json"}, 0),
     ("Bash", {"command":"jq .flows logs/workflow_state.json 2>/dev/null"}, 0),
     ("Bash", {"command":f"python3 {REPO}/scripts/state.py advance --flow a1"}, 0),
@@ -365,6 +367,8 @@ for cmd, want in [
     ("cat <<EOF\nx\nEOF", 2), ("find src -exec python3 {} \;", 2), ("awk 'BEGIN{system(\"ls\")}'", 2), ("sed -n 1p x", 2),
     ("src/python " + f"{REPO}/scripts/state.py show", 2), (f"cd src && python3 ../x.py", 2),
     ("true\npython3 src/x.py", 2),
+    ("sort -o logs/runs.jsonl /etc/hosts", 2), ("uniq /etc/hosts logs/runs.jsonl", 2),
+    ("sort --compress-program=src/x.sh -S 1 big.txt", 2), ("tree -o x.txt src", 2), ("sort x.txt", 2),
 ]:
     expect(f"guard_exec Bash {cmd!r}", hook("guard_exec.py", "Bash", {"command": cmd})[0], want)
 expect("guard_exec Monitor python3 src/x.py blocked", hook("guard_exec.py", "Monitor", {"command": "python3 src/x.py"})[0], 2)

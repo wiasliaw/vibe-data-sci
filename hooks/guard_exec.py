@@ -40,11 +40,12 @@ import state  # noqa: E402
 
 SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}
 READ_ONLY = {"cat", "head", "tail", "wc", "ls", "stat", "file", "diff", "cmp", "cd", "pwd", "echo", "printf", "cut",
-             "sort", "uniq", "column", "tr", "nl", "true", "false", "test", "[", "jq", "grep", "rg", "find",
+             "column", "tr", "nl", "true", "false", "test", "[", "jq", "grep", "rg", "find",
              "du", "df", "basename", "dirname", "realpath", "readlink", "date", "sleep", "which", "ps", "pgrep",
-             "shasum", "od", "comm", "paste", "tree"}
+             "shasum", "od", "comm", "paste"}
 # Not listed: sed (GNU sed's `e` runs commands), xxd (`-r` writes arbitrary bytes, such as an executable),
-# awk, xargs, env, git, less (they run other commands).
+# awk, xargs, env, git, less (they run other commands); sort (`-o` writes a file, `--compress-program` runs one),
+# uniq (`uniq IN OUT` writes OUT), tree (`-o` writes a file) (DECISIONS 154).
 FORBIDDEN_ARGS = {"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprintf", "-fls"},
                   "rg": {"--pre"}}
 PYTHON_NAME = re.compile(r"python(3(\.\d+)?)?")

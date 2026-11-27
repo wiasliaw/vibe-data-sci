@@ -18,17 +18,23 @@ project root, inside a sandbox chosen by the flow's stage (DECISIONS 140):
   train    stages 5 and 6: also writes checkpoints/<flow>/
   evaluate used by evaluate_holdout.py: writes only its temp dir, no network
 
-No profile can read data/holdout/ or write the rest of the project, the plugin,
-the interpreter's folders or ~/.claude. Temp dirs, ~/.cache and ~/.keras are
-writable for downloads. Not blocked (DECISIONS 140): local network services and
+No profile can read data/holdout/ or /private/tmp, or write the rest of the
+project, the plugin, the interpreter's folders, ~/.claude or /private/tmp
+(DECISIONS 149). TMPDIR, MPLCONFIGDIR and IPYTHONDIR point to the run's own
+$VDS_RUN_DIR/.tmp, which is not an output and is deleted after the run
+(DECISIONS 150). ~/.cache and ~/.keras are writable for downloads;
+/private/var/folders stays writable for the Metal shader cache. Not blocked (DECISIONS 140): local network services and
 other system services that can start programs outside the sandbox on purpose.
 macOS uses sandbox-exec (tested); Linux uses bubblewrap (NOT verified on real
 hardware); without either it refuses.
 
-After the child exits (signals are forwarded), one line is appended to
-logs/runs.jsonl outside the sandbox: run_id, flow, stage, file, file_sha256,
-args, profile, run_dir, started_at, ended_at, exit_code, and outputs (every file
-created or changed in a writable place, with its sha256).
+Before the child starts, the executed file is copied into the run dir
+(source/<name>; inline code is code.py) and file_sha256 is the copy's hash; the
+sandbox cannot write the copy (DECISIONS 152). After the child exits (signals
+are forwarded), one line is appended to logs/runs.jsonl outside the sandbox:
+run_id, flow, stage, file, file_sha256, source, args, profile, run_dir,
+started_at, ended_at, exit_code, and outputs (every file created or changed in a
+writable place, with its sha256; the copy is one of them).
 
 Only the standard library: check_stage.py and the hooks import the readers below.
 Exit code: the child's (128+N when it died from signal N); 2 on refusal.
@@ -48,7 +54,6 @@ import signal
 import site
 import subprocess
 import sys
-import tempfile
 import threading
 from pathlib import Path
 
@@ -64,6 +69,7 @@ TRAINERS = frozenset(f"skills/model-training/scripts/{n}.py" for n in
 # Plugin scripts that run agent code or produce results: only through this executor (DECISIONS 141).
 EXECUTOR_ONLY = TRAINERS | {SMOKE, NOTEBOOK_RUNNER}
 TRAIN_STAGES = {"5", "6"}
+TMP = "/private/tmp"  # /tmp on macOS; the sandbox can neither read nor write it (DECISIONS 149)
 
 
 class Refused(Exception):
@@ -102,17 +108,24 @@ def profile_name(stage: str) -> str:
     return "train" if stage in TRAIN_STAGES else "analyze"
 
 
-def sandbox_argv(project: Path, writable: list[Path], network: bool, argv: list[str]) -> list[str]:
-    """Wrap argv in the OS sandbox: no reads of data/holdout/, writes only to `writable` and scratch places."""
+def sandbox_argv(project: Path, writable: list[Path], network: bool, argv: list[str],
+                 readonly: list[Path] = ()) -> list[str]:
+    """Wrap argv in the OS sandbox: no reads of data/holdout/ or /private/tmp, writes only to `writable`
+    (minus `readonly`) and scratch places."""
     proj = os.path.realpath(project)
     home = os.path.realpath(os.path.expanduser("~"))
-    scratch = ["/dev", "/private/tmp", "/private/var/folders", f"{home}/.cache", f"{home}/.keras"]
+    scratch = ["/dev", "/private/var/folders", f"{home}/.cache", f"{home}/.keras"]
+    unreadable = [proj + "/data/holdout", TMP]
     denied = [proj, os.path.realpath(PLUGIN_ROOT), f"{home}/.claude", *interpreter_dirs()]
     allowed = [os.path.realpath(p) for p in writable]
+    for p in [proj, *allowed]:
+        if p == TMP or p.startswith(TMP + "/"):
+            raise Refused(f"{p} is under /private/tmp, which the sandbox cannot read (DECISIONS 149); "
+                          "move the project or set TMPDIR elsewhere")
     if platform.system() == "Darwin" and shutil.which("sandbox-exec"):
         rules = [
             "(version 1)", "(allow default)",
-            f"(deny file-read* (subpath {_q(proj + '/data/holdout')}))",
+            "(deny file-read* " + " ".join(f"(subpath {_q(p)})" for p in unreadable) + ")",
             "(deny file-write*)",
             "(allow file-write* " + " ".join(f"(subpath {_q(p)})" for p in scratch) + ")",
             "(deny file-write* " + " ".join(f"(subpath {_q(p)})" for p in denied) + ")",
@@ -120,6 +133,8 @@ def sandbox_argv(project: Path, writable: list[Path], network: bool, argv: list[
         if allowed:
             rules.append("(allow file-write* " + " ".join(
                 f"({'subpath' if Path(p).is_dir() or not Path(p).suffix else 'literal'} {_q(p)})" for p in allowed) + ")")
+        if readonly:
+            rules.append("(deny file-write* " + " ".join(f"(subpath {_q(os.path.realpath(p))})" for p in readonly) + ")")
         rules.append('(deny process-exec (literal "/bin/launchctl") (literal "/usr/bin/open") (literal "/usr/bin/osascript"))')
         if not network:
             rules.append("(deny network*)")
@@ -136,6 +151,8 @@ def sandbox_argv(project: Path, writable: list[Path], network: bool, argv: list[
         for p in allowed:
             if os.path.exists(p):
                 cmd += ["--bind", p, p]
+        for p in readonly:
+            cmd += ["--ro-bind", str(p), str(p)]
         cmd += ["--tmpfs", proj + "/data/holdout"]
         if not network:
             cmd.append("--unshare-net")
@@ -304,16 +321,12 @@ def execute(project: Path, flow_id: str, file: str | None, code: str | None, arg
     run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
     run_rel = f"experiments/{flow_id}/runs/{run_id}"
     run_dir = project / run_rel
-    if code is None:
-        path = resolve_file(project, file)
-    run_dir.mkdir(parents=True)
-    if code is not None:
-        path = run_dir / "code.py"
-        path.write_text(code, encoding="utf-8")
+    path = run_dir / "code.py" if code is not None else resolve_file(project, file)
+    source = path if code is not None else run_dir / "source" / path.name
+    tmp = run_dir / ".tmp"
     profile = profile_name(stage)
-    writable = [run_dir] + ([project / "checkpoints" / flow_id] if profile == "train" else [])
-    for w in writable:
-        w.mkdir(parents=True, exist_ok=True)
+    dirs = [run_dir] + ([project / "checkpoints" / flow_id] if profile == "train" else [])
+    writable = list(dirs)
     args = [a.replace("{run_dir}", str(run_dir)) for a in args]
     notebook = path.suffix in (".py", ".ipynb") and path.is_relative_to(os.path.realpath(project / "notebooks"))
     if notebook:
@@ -322,11 +335,20 @@ def execute(project: Path, flow_id: str, file: str | None, code: str | None, arg
     else:
         argv = [sys.executable, str(path)] + args
     fid = file_id(project, path)
-    scratch = tempfile.mkdtemp(prefix="vds-run-")
-    env = dict(os.environ, VDS_RUN_DIR=str(run_dir), VDS_RUN_ID=run_id, VDS_FLOW=flow_id, VDS_PROJECT=str(project),
-               PYTHONDONTWRITEBYTECODE="1", MPLCONFIGDIR=str(Path(scratch) / "mpl"), IPYTHONDIR=str(Path(scratch) / "ipython"))
-    cmd = sandbox_argv(project, writable, True, argv)
+    cmd = sandbox_argv(project, writable, True, argv, readonly=[source])  # refuses before anything is written
+    for d in dirs:
+        d.mkdir(parents=True, exist_ok=True)
     before = snapshot(writable)
+    # The record names this copy (DECISIONS 152): written before the child starts, and the sandbox cannot write it.
+    if code is not None:
+        path.write_text(code, encoding="utf-8")
+    else:
+        source.parent.mkdir()
+        shutil.copyfile(path, source)
+    file_sha = sha256(source)
+    tmp.mkdir()
+    env = dict(os.environ, VDS_RUN_DIR=str(run_dir), VDS_RUN_ID=run_id, VDS_FLOW=flow_id, VDS_PROJECT=str(project),
+               PYTHONDONTWRITEBYTECODE="1", TMPDIR=str(tmp), MPLCONFIGDIR=str(tmp), IPYTHONDIR=str(tmp))
     started = now()
     print(json.dumps({"run_id": run_id, "run_dir": run_rel, "profile": profile, "file": fid}, ensure_ascii=False), flush=True)
     with open(run_dir / "stdout.txt", "wb") as so, open(run_dir / "stderr.txt", "wb") as se:
@@ -349,14 +371,15 @@ def execute(project: Path, flow_id: str, file: str | None, code: str | None, arg
                 proc.wait()
         for t in threads:
             t.join(timeout=10)
-    shutil.rmtree(scratch, ignore_errors=True)
+    shutil.rmtree(tmp, ignore_errors=True)
     after = snapshot(writable + [run_dir])
     outputs = {}
     for p, sig in sorted(after.items()):
-        if before.get(p) != sig:
+        if before.get(p) != sig and not Path(p).is_relative_to(tmp):
             q = Path(p)
             outputs[str(q.relative_to(project))] = sha256(q)
-    rec = {"run_id": run_id, "flow": flow_id, "stage": stage, "file": fid, "file_sha256": sha256(path), "args": args,
+    rec = {"run_id": run_id, "flow": flow_id, "stage": stage, "file": fid, "file_sha256": file_sha,
+           "source": str(source.relative_to(project)), "args": args,
            "profile": profile, "run_dir": run_rel, "started_at": started, "ended_at": now(),
            "exit_code": proc.returncode, "outputs": outputs}
     append_record(project, rec)

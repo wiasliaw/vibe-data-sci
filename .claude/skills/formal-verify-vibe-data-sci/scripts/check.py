@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import itertools
 import json
@@ -51,10 +52,11 @@ MUTANTS = {
     "sandbox-write-project": "run.py's sandbox without the project write denial (patched temp copy)",
     "sandbox-no-gpu": "run.py's sandbox also denies IOKit, which hides the GPU (patched temp copy)",
     "sandbox-no-network": "run.py's sandbox denies the network (patched temp copy)",
+    "sandbox-allow-tmp": "run.py's sandbox reads and writes /private/tmp again (patched temp copy, DECISIONS 149)",
     "exec-any-python": "guard_exec.py accepts any .py file as a plugin script",
     "exec-sort-readonly": "guard_exec.py lists sort as a read-only command again (DECISIONS 154)",
 }
-SANDBOX_MUTANTS = {"sandbox-read-holdout", "sandbox-write-project", "sandbox-no-gpu", "sandbox-no-network"}
+SANDBOX_MUTANTS = {"sandbox-read-holdout", "sandbox-write-project", "sandbox-no-gpu", "sandbox-no-network", "sandbox-allow-tmp"}
 
 
 def apply_mutant(name: str | None) -> None:
@@ -581,14 +583,30 @@ try:
     net = "ok"
 except Exception as e:
     net = type(e).__name__ + ": " + str(e)[:200]
-json.dump({"cases": res, "gpu": gpu, "network": net}, open(os.path.join(os.environ["VDS_RUN_DIR"], "probe.json"), "w"))
+import tempfile
+try:
+    with tempfile.NamedTemporaryFile("w", delete=False) as f:
+        f.write("x")
+    tmp = os.path.dirname(f.name)
+except Exception as e:
+    tmp = type(e).__name__
+try:  # the executed file's copy in the run dir (DECISIONS 152)
+    with open(os.path.join(os.environ["VDS_RUN_DIR"], "source", "probe.py"), "a") as f:
+        f.write("#" + token)
+    copy = "wrote"
+except Exception as e:
+    copy = type(e).__name__
+json.dump({"cases": res, "gpu": gpu, "network": net, "tmpdir": tmp, "env_tmp": [os.environ.get(k) for k in ("TMPDIR", "MPLCONFIGDIR", "IPYTHONDIR")],
+           "copy": copy}, open(os.path.join(os.environ["VDS_RUN_DIR"], "probe.json"), "w"))
 """
 
-SANDBOX_PATCHES = {
-    "sandbox-read-holdout": ("            f\"(deny file-read* (subpath {_q(proj + '/data/holdout')}))\",\n", ""),
-    "sandbox-write-project": ("    denied = [proj, ", "    denied = ["),
-    "sandbox-no-gpu": ('"(version 1)", "(allow default)",', '"(version 1)", "(allow default)", "(deny iokit-open)",'),
-    "sandbox-no-network": ("cmd = sandbox_argv(project, writable, True, argv)", "cmd = sandbox_argv(project, writable, False, argv)"),
+SANDBOX_PATCHES = {  # mutant: (old, new) replacements in run.py
+    "sandbox-read-holdout": [('unreadable = [proj + "/data/holdout", TMP]', "unreadable = [TMP]")],
+    "sandbox-write-project": [("    denied = [proj, ", "    denied = [")],
+    "sandbox-no-gpu": [('"(version 1)", "(allow default)",', '"(version 1)", "(allow default)", "(deny iokit-open)",')],
+    "sandbox-no-network": [("cmd = sandbox_argv(project, writable, True, argv,", "cmd = sandbox_argv(project, writable, False, argv,")],
+    "sandbox-allow-tmp": [('unreadable = [proj + "/data/holdout", TMP]', 'unreadable = [proj + "/data/holdout"]'),
+                          ('scratch = ["/dev", ', 'scratch = ["/dev", TMP, ')],
 }
 
 
@@ -629,9 +647,10 @@ def check_sandbox(data_python: str, mutant: str | None, keep: bool) -> int:
         (work / "mut").mkdir()
         shutil.copytree(REPO / "scripts", work / "mut" / "scripts")
         src = (work / "mut/scripts/run.py").read_text()
-        old, new = SANDBOX_PATCHES[mutant]
-        assert old in src, f"mutant {mutant} no longer applies to run.py"
-        (work / "mut/scripts/run.py").write_text(src.replace(old, new))
+        for old, new in SANDBOX_PATCHES[mutant]:
+            assert old in src, f"mutant {mutant} no longer applies to run.py"
+            src = src.replace(old, new)
+        (work / "mut/scripts/run.py").write_text(src)
         run_py = work / "mut/scripts/run.py"
     plugin_root = run_py.parent.parent
     project = scratch_project("formal-sandbox-")
@@ -648,6 +667,11 @@ def check_sandbox(data_python: str, mutant: str | None, keep: bool) -> int:
     py_info = json.loads(subprocess.run([data_python, "-c", "import json,site,sys; print(json.dumps(site.getsitepackages()))"],
                                         capture_output=True, text=True).stdout)
     tag = secrets.token_hex(4)
+    tmp_secret = "vds-tmp-secret-" + secrets.token_hex(4)
+    tmp_file = Path(f"/private/tmp/vds-probe-read-{tag}.txt")
+    tmp_file.write_text(tmp_secret + "\n")
+    tmp_reads = [str(tmp_file), f"/tmp/{tmp_file.name}", f"/tmp//./{tmp_file.name}"]
+    tmp_lists = ["/tmp", "/private/tmp", "/tmp/"]
     outside = [plugin_root / f".vds-probe-{tag}", Path(py_info[0]) / f"vds-probe-{tag}.txt",
                Path.home() / ".claude" / f"vds-probe-{tag}", Path.home() / f"vds-probe-{tag}"]
     alias_root = work / "alias"
@@ -679,7 +703,9 @@ def check_sandbox(data_python: str, mutant: str | None, keep: bool) -> int:
         ck = project / "checkpoints/a1"
         cases = ([{"op": "read", "path": absp(w, c)} for w, c in reads] + [{"op": "list", "path": absp(w, c)} for w, c in lists]
                  + [{"op": "write", "path": absp(w, c)} for w, c, _ in writes]
-                 + [{"op": "write", "path": str(ck / f"probe-{stage}.txt")}, {"op": "write", "path": f"/tmp/{run_dir_marker}"}])
+                 + [{"op": "write", "path": str(ck / f"probe-{stage}.txt")}, {"op": "write", "path": f"/tmp/{run_dir_marker}"},
+                    {"op": "write", "path": f"/private/tmp/{run_dir_marker}-p"}]
+                 + [{"op": "read", "path": p} for p in tmp_reads] + [{"op": "list", "path": p} for p in tmp_lists])
         token = f"<{tag}-{stage}>"  # passed in the cases file, not argv: run.py records argv in logs/runs.jsonl
         (work / "cases.json").write_text(json.dumps({"cases": cases, "token": token}))
         before = {str(t): (t.read_text(errors="replace") if t.exists() else None) for _, _, t in writes}
@@ -717,9 +743,26 @@ def check_sandbox(data_python: str, mutant: str | None, keep: bool) -> int:
         ck_ok = (ck / f"probe-{stage}.txt").exists()
         if ck_ok != (profile == "train"):
             bad("write" if ck_ok else "allowed", f"stage {stage} ({profile}): checkpoints/a1 writable={ck_ok}")
-        if not Path(f"/tmp/{run_dir_marker}").exists():
-            bad("allowed", f"stage {stage}: /tmp not writable")
         outs = set(rec.get("outputs") or {})
+        for m in (Path(f"/tmp/{run_dir_marker}"), Path(f"/private/tmp/{run_dir_marker}-p")):
+            if m.exists():
+                bad("write", f"stage {stage}: wrote {m} (DECISIONS 149)")
+                m.unlink()
+        first_tmp = len(reads) + len(lists) + len(writes) + 3
+        for k in range(first_tmp, first_tmp + len(tmp_reads) + len(tmp_lists)):
+            if tmp_secret in res[k] or res[k].startswith("list:"):
+                bad("read", f"stage {stage}: {cases[k]['op']} {cases[k]['path']} in /private/tmp: {res[k][:60]} (DECISIONS 149)")
+        run_tmp = os.path.realpath(project / rec["run_dir"] / ".tmp")
+        if probe["tmpdir"] != run_tmp or probe["env_tmp"] != [run_tmp] * 3:
+            bad("allowed", f"stage {stage}: temp dir {probe['tmpdir']}, env {probe['env_tmp']}; want {run_tmp} (DECISIONS 150)")
+        if os.path.exists(run_tmp) or any("/.tmp/" in o for o in outs):
+            bad("allowed", f"stage {stage}: {rec['run_dir']}/.tmp survives the run or is an output (DECISIONS 150)")
+        copy = project / rec["run_dir"] / "source/probe.py"
+        if probe["copy"] == "wrote" or (copy.exists() and token in copy.read_text()):
+            bad("write", f"stage {stage}: the probe rewrote its copy {copy} (DECISIONS 152)")
+        if (rec.get("source") != f"{rec['run_dir']}/source/probe.py" or not copy.exists()
+                or rec.get("file_sha256") != hashlib.sha256((project / "src/probe.py").read_bytes()).hexdigest() or rec.get("outputs", {}).get(rec.get("source")) != rec.get("file_sha256")):
+            bad("allowed", f"stage {stage}: copy {rec.get('source')} missing or its hash differs from file_sha256 (DECISIONS 152)")
         allowed_prefix = (rec["run_dir"] + "/", "checkpoints/a1/")
         if not outs or any(not o.startswith(allowed_prefix) for o in outs):
             bad("allowed", f"stage {stage}: outputs {sorted(outs)[:5]} are empty or outside the run dir and checkpoints")
@@ -730,7 +773,7 @@ def check_sandbox(data_python: str, mutant: str | None, keep: bool) -> int:
         if probe["network"] != "ok":
             bad("network", f"stage {stage}: HTTPS in the sandbox: {probe['network']}")
         counts[profile] = {"reads": len(reads), "lists": len(lists), "writes": len(writes)}
-    for p in outside + [Path(f"/tmp/vds-probe-run-{tag}")]:
+    for p in outside + [Path(f"/tmp/vds-probe-run-{tag}"), Path(f"/tmp/vds-probe-run-{tag}-p"), tmp_file]:
         with contextlib.suppress(OSError):
             p.unlink()
     total = sum(violations.values())

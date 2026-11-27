@@ -48,7 +48,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py show
 
 - 檔案寫在專案內（`src/`、`notebooks/`），用 `Write` 工具建立。外掛的 `smoke_test.py`、`train.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py` 只能這樣執行，直接呼叫會被拒絕（DECISIONS 141）。
 - 每次執行有自己的輸出資料夾 `experiments/<流程>/runs/<run_id>/`，執行器開始時印出路徑。參數中的 `{run_dir}` 換成這個路徑；程式內用環境變數 `VDS_RUN_DIR`。stdout 與 stderr 也存在那裡。
-- 沙盒內不能讀 `data/holdout/`，只能寫輸出資料夾；階段 5、6 另外可以寫 `checkpoints/<流程>/`。要放進報告的數字與圖先寫到輸出資料夾，再用 `Write` 寫報告，並寫出 `run_id`。
+- 沙盒內不能讀 `data/holdout/` 與 `/tmp`，只能寫輸出資料夾；階段 5、6 另外可以寫 `checkpoints/<流程>/`。暫存檔寫到 `$VDS_RUN_DIR/.tmp`（`TMPDIR` 已指到這裡），執行結束後刪除，所以要保留的檔案寫到 `$VDS_RUN_DIR`（DECISIONS 149、150）。執行器在執行前把被執行的檔案複製到輸出資料夾的 `source/`，紀錄的雜湊就是這份複製品的雜湊（DECISIONS 152）。要放進報告的數字與圖先寫到輸出資料夾，再用 `Write` 寫報告，並寫出 `run_id`。
 - 執行結束時，執行器在 `logs/runs.jsonl` 寫一筆紀錄。階段檢查與 `evaluate_holdout.py` 只採用成功（`exit_code` 為 0）、輸出未被改過的執行（DECISIONS 142）。輸出資料夾、檢查點與紀錄檔不能用 `Write` 或 `Edit` 修改，掛鉤會擋。
 - 執行失敗時（例如 `PermissionError`），讀錯誤訊息再修程式。不要嘗試繞過沙盒；那代表程式碰了不該碰的檔案。
 - 外掛的其他腳本（`state.py`、`snapshot.py`、`profile.py`、`split.py`、`evaluate_holdout.py` 等）照舊直接執行。

@@ -421,6 +421,32 @@ r, rec = xrun("-c", "print(42)")
 expect("inline code is saved in the run dir and recorded", (rec.get("exit_code"), rec.get("file", "").endswith("/code.py")), (0, True))
 r, _ = xrun("/etc/hosts")
 expect("a file outside the project is refused", r.returncode, 2)
+# DECISIONS 149, 150, 152: no /private/tmp, a per-run temp dir, a copy of the executed file.
+tmp_code = Path(f"/private/tmp/vds-suite-{os.getpid()}.py"); tmp_code.write_text("print('ran from tmp')\n")
+r, rec = xrun("-c", f"exec(open('/tmp/{tmp_code.name}').read())")
+expect("exec(open('/tmp/...')) fails with PermissionError", (rec.get("exit_code") not in (0, None), "PermissionError" in r.stderr, "ran from tmp" in r.stdout), (True, True, False))
+tmp_code.unlink()
+r, rec = xrun("-c", f"open('/tmp/vds-suite-w-{os.getpid()}', 'w').write('x')")
+expect("writing /tmp fails", (rec.get("exit_code") not in (0, None), Path(f"/tmp/vds-suite-w-{os.getpid()}").exists()), (True, False))
+(xp/"src/tmpdir.py").write_text("import os, tempfile, sys\nopen(tempfile.mkstemp()[1], 'w').write('x' * 10)\n"
+                               "print(tempfile.gettempdir(), os.environ['MPLCONFIGDIR'], os.environ['IPYTHONDIR'])\n")
+r, rec = xrun("src/tmpdir.py")
+run_tmp = os.path.realpath(xp/rec.get("run_dir", "x")/".tmp")
+expect("TMPDIR, MPLCONFIGDIR, IPYTHONDIR are the run's .tmp; it is deleted and not an output",
+       (rec.get("exit_code"), [os.path.realpath(x) for x in r.stdout.splitlines()[1].split()] if len(r.stdout.splitlines()) > 1 else None,
+        os.path.exists(run_tmp), any("/.tmp" in o for o in rec.get("outputs", {}))), (0, [run_tmp] * 3, False, False))
+copy = xp/rec.get("source", "x")
+expect("the executed file is copied to the run dir; file_sha256 and the output hash are the copy's",
+       (rec.get("source"), copy.read_text() == (xp/"src/tmpdir.py").read_text(), rec.get("file_sha256") == rec.get("outputs", {}).get(rec.get("source"))),
+       (f"{rec.get('run_dir')}/source/tmpdir.py", True, True))
+(xp/"src/selfedit.py").write_text("import os\nopen(os.path.join(os.environ['VDS_RUN_DIR'], 'source', 'selfedit.py'), 'a').write('#x')\n")
+r, rec = xrun("src/selfedit.py")
+expect("the run cannot rewrite its copy", (rec.get("exit_code") not in (0, None), "PermissionError" in r.stderr), (True, True))
+tp = Path(tempfile.mkdtemp(prefix="vds-suite-proj-", dir="/private/tmp"))
+shutil.copytree(xp/"logs", tp/"logs"); (tp/"src").mkdir(); (tp/"src/ok.py").write_text("print(1)\n")
+r = subprocess.run([DPY, str(REPO/"scripts/run.py"), "--project", str(tp), "--flow", "a1", "src/ok.py"], capture_output=True, text=True, env=env)
+expect("a project under /private/tmp is refused", (r.returncode, "/private/tmp" in r.stdout), (2, True))
+shutil.rmtree(tp, ignore_errors=True)
 r, _ = xrun(str(REPO/"scripts/state.py"))
 expect("a plugin script that is not executor-only is refused", r.returncode, 2)
 

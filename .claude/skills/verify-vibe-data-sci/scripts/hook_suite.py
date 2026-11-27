@@ -430,7 +430,7 @@ tmp_code.unlink()
 r, rec = xrun("-c", f"open('/tmp/vds-suite-w-{os.getpid()}', 'w').write('x')")
 expect("writing /tmp fails", (rec.get("exit_code") not in (0, None), Path(f"/tmp/vds-suite-w-{os.getpid()}").exists()), (True, False))
 (xp/"src/tmpdir.py").write_text("import os, tempfile, sys\nopen(tempfile.mkstemp()[1], 'w').write('x' * 10)\n"
-                               "print(tempfile.gettempdir(), os.environ['MPLCONFIGDIR'], os.environ['IPYTHONDIR'])\n")
+                               "print(*[os.path.realpath(x) for x in (tempfile.gettempdir(), os.environ['MPLCONFIGDIR'], os.environ['IPYTHONDIR'])])\n")
 r, rec = xrun("src/tmpdir.py")
 run_tmp = os.path.realpath(xp/rec.get("run_dir", "x")/".tmp")
 expect("TMPDIR, MPLCONFIGDIR, IPYTHONDIR are the run's .tmp; it is deleted and not an output",
@@ -546,6 +546,79 @@ for k, want in [("direct_train_refused", True), ("fit", 0), ("smoke", 0), ("r1",
                 ("timeout_recorded", (True, -15)), ("analysis_smoke_on_snapshot", 0)]:
     got = results.get(k)
     expect(f"e2e {k}", tuple(got) if isinstance(got, tuple) else got, want)
+
+print("== library probes in the executor sandbox, without an agent (DECISIONS 155)")
+# The sandbox cannot read or write /private/tmp (DECISIONS 149); each library below must still work with
+# TMPDIR, MPLCONFIGDIR and IPYTHONDIR in $VDS_RUN_DIR/.tmp. Fine-tuning goes through the plugin's own scripts.
+L = Path(tempfile.mkdtemp(prefix="vds-lib-", dir=WORK))
+for d in ("logs", "src", "notebooks", "data/raw"): (L/d).mkdir(parents=True)
+shutil.copy(REPO/"templates/workflow_state.json", L/"logs/workflow_state.json")
+subprocess.run(["python3", str(REPO/"scripts/state.py"), "--project", str(L), "new-flow", "--entry", "A", "--flow", "a1"], capture_output=True)
+def lstage(s_):
+    d = json.loads((L/"logs/workflow_state.json").read_text()); d["flows"]["a1"].update(stage=s_, route="text")
+    d["flows"]["a1"].setdefault("history", []).append({"stage": s_, "entered_at": "1970-01-01T00:00:00+00:00"})
+    (L/"logs/workflow_state.json").write_text(json.dumps(d))
+def lrun(*a):
+    r = subprocess.run([DPY, str(REPO/"scripts/run.py"), "--project", str(L), "--flow", "a1", *map(str, a)], capture_output=True, text=True, env=env, cwd=L)
+    recs = [json.loads(l) for l in (L/"logs/runs.jsonl").read_text().splitlines()] if (L/"logs/runs.jsonl").exists() else []
+    tail = (r.stderr.strip().splitlines() or [""])[-1][:200]
+    return (recs[-1].get("exit_code") if recs else None), tail, r
+lb = {"goal": "g", "task_type": "binary", "target": "y", "positive_class": "pos", "metric": "accuracy", "direction": "max",
+      "success_threshold": 0.99, "constraints": "none", "max_rounds": 10}
+(L/"task_brief.md").write_text("<!-- vds-brief:begin -->\n```json\n" + json.dumps(lb) + "\n```\n<!-- vds-brief:end -->\n")
+words = {"pos": ["good", "great", "fine", "nice"], "neg": ["bad", "poor", "awful", "dull"]}
+rows = ["text,y"] + [f"{words[c][i % 4]} movie number {i} {words[c][(i // 4) % 4]},{c}" for i in range(80) for c in ("pos", "neg")]
+(WORK/"lib.csv").write_text("\n".join(rows) + "\n")
+subprocess.run([DPY, str(REPO/"skills/data-access/scripts/snapshot.py"), "--project", str(L), "--name", "s", "--source-type", "csv",
+                "--location", str(WORK/"lib.csv")], capture_output=True, text=True, env=env, cwd=L)
+lstage("4")
+subprocess.run([DPY, str(REPO/"skills/model-training/scripts/split.py"), "--project", str(L), "--flow", "a1", "--snapshot", "data/raw/s.parquet",
+                "--keep-duplicates"], capture_output=True, text=True, env=env, cwd=L)
+(L/"src/pipeline.py").write_text("""import argparse, pandas as pd
+ap = argparse.ArgumentParser(); ap.add_argument("mode"); ap.add_argument("--input"); ap.add_argument("--out"); ap.add_argument("--state-dir"); a = ap.parse_args()
+df = pd.read_parquet(a.input); df[[c for c in ("text", "y") if c in df.columns]].to_parquet(a.out, index=False)
+""")
+(L/"src/predict.py").write_text("""import argparse, sys, joblib, pandas as pd
+sys.path.insert(0, \"""" + str(REPO/"skills/model-training/scripts") + """\")
+ap = argparse.ArgumentParser(); ap.add_argument("--input"); ap.add_argument("--output"); ap.add_argument("--model"); ap.add_argument("--state-dir"); a = ap.parse_args()
+m = joblib.load(a.model); X = pd.read_parquet(a.input)[m["features"]]
+pd.DataFrame({"prediction": m["model"].predict(X)}).to_parquet(a.output, index=False)
+""")
+lstage("5")
+LT = REPO/"skills/model-training/scripts"
+lib = {"fit": lrun("src/pipeline.py", "fit", "--input", "data/interim/a1/train.parquet", "--out", "{run_dir}/features.parquet", "--state-dir", "checkpoints/a1/pipeline"),
+       "smoke": lrun(LT/"smoke_test.py", "--flow", "a1")}
+lstage("6")
+lib["round1_dummy"] = lrun(LT/"train.py", "--flow", "a1", "--round", "1", "--model", "dummy", "--change", "baseline")
+(L/"experiments/a1/ft_torch.yaml").write_text("modality: text\nmodel: google/bert_uncased_L-2_H-128_A-2\nmax_length: 16\nepochs: 1\nbatch_size: 16\nfreeze_backbone_epochs: 0\n")
+lib["transformers_finetune"] = lrun(LT/"finetune_torch.py", "--flow", "a1", "--round", "2", "--config", "experiments/a1/ft_torch.yaml", "--change", "bert")
+(L/"experiments/a1/ft_tf.yaml").write_text("modality: text\nmodel: bert_tiny_en_uncased\nmax_length: 16\nepochs: 1\nbatch_size: 16\nfreeze_backbone_epochs: 0\n")
+lib["kerashub_finetune"] = lrun(LT/"finetune_tf.py", "--flow", "a1", "--round", "3", "--config", "experiments/a1/ft_tf.yaml", "--change", "kerashub")
+probes = {
+    "torch_mps": "import torch\nfrom torch.utils.data import DataLoader, TensorDataset\nif __name__ == '__main__':\n    assert torch.backends.mps.is_available()\n"
+                 "    ds = TensorDataset(torch.randn(256, 8), torch.randn(256, 1))\n    m = torch.nn.Linear(8, 1).to('mps'); o = torch.optim.SGD(m.parameters(), 0.1)\n"
+                 "    for x, y in DataLoader(ds, batch_size=32, num_workers=2):  # workers share tensors through torch_shm_manager's socket\n"
+                 "        o.zero_grad(); l = ((m(x.to('mps')) - y.to('mps')) ** 2).mean(); l.backward(); o.step()\n    print(float(l))\n",
+    "tensorflow": "import numpy as np, tensorflow as tf, keras\nprint(tf.config.list_physical_devices('GPU'))\n"
+                  "with tf.device('/CPU:0'):\n    m = keras.Sequential([keras.Input((8,)), keras.layers.Dense(1)]); m.compile('sgd', 'mse')\n"
+                  "    m.fit(np.random.rand(256, 8), np.random.rand(256, 1), epochs=1, verbose=0)\n",
+    "joblib_parallel": "import numpy as np, multiprocessing as mp\nfrom joblib import Parallel, delayed\nfrom sklearn.ensemble import RandomForestClassifier\n"
+                       "if __name__ == '__main__':\n"
+                       "    big = np.random.rand(400_000)  # over max_nbytes, so loky memmaps it into the temp folder\n"
+                       "    print(sum(Parallel(n_jobs=2)(delayed(np.sum)(big) for _ in range(4))))\n"
+                       "    RandomForestClassifier(n_estimators=8, n_jobs=2).fit(np.random.rand(200, 4), np.random.randint(0, 2, 200))\n"
+                       "    with mp.get_context('spawn').Pool(2) as p: print(p.map(abs, [-1, -2]))\n"
+                       "    with mp.Manager() as m: print(m.list([1]))  # a Unix socket under TMPDIR\n",
+    "matplotlib": "import os, matplotlib\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as plt\nfrom matplotlib import font_manager\n"
+                  "font_manager.findfont('DejaVu Sans'); plt.plot([1, 2]); plt.title('x'); plt.savefig(os.path.join(os.environ['VDS_RUN_DIR'], 'p.png'))\n",
+}
+for name, code in probes.items():
+    (L/f"src/probe_{name}.py").write_text(code)
+    lib[name] = lrun("--timeout", "600", f"src/probe_{name}.py")
+(L/"notebooks/probe.py").write_text("# %%\nimport matplotlib.pyplot as plt\nplt.plot([1, 2, 3])\nplt.show()\n# %%\n%timeit -n 1 -r 1 sum(range(10))\nprint('nb ok')\n")
+lib["notebook"] = lrun("notebooks/probe.py")
+for k, (rc, tail, r) in lib.items():
+    expect(f"library probe {k}" + ("" if rc == 0 else f": {tail}"), (rc, "/private/tmp" in r.stderr or "'/tmp" in r.stderr), (0, False))
 
 print("FAILURES:", fails)
 if not fails and not args.keep and not args.work:

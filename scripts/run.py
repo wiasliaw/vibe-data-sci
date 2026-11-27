@@ -22,7 +22,8 @@ No profile can read data/holdout/ or /private/tmp, or write the rest of the
 project, the plugin, the interpreter's folders, ~/.claude or /private/tmp
 (DECISIONS 149). TMPDIR, MPLCONFIGDIR and IPYTHONDIR point to the run's own
 $VDS_RUN_DIR/.tmp, which is not an output and is deleted after the run
-(DECISIONS 150). ~/.cache and ~/.keras are writable for downloads;
+(DECISIONS 150); on macOS TMPDIR is a short symlink to it in the user temp dir,
+so Unix sockets made there fit in 104 bytes (DECISIONS 160). ~/.cache and ~/.keras are writable for downloads;
 /private/var/folders stays writable for the Metal shader cache. Not blocked (DECISIONS 140): local network services and
 other system services that can start programs outside the sandbox on purpose.
 macOS uses sandbox-exec (tested); Linux uses bubblewrap (NOT verified on real
@@ -292,6 +293,23 @@ def tee(src, sinks) -> None:
             s.flush()
 
 
+def short_tmpdir(tmp: Path, run_id: str) -> Path | None:
+    """On macOS, a short symlink to the run's .tmp in the user temp dir, for TMPDIR (DECISIONS 160).
+
+    Unix sockets made under TMPDIR (torch_shm_manager for DataLoader workers, multiprocessing.Manager)
+    must fit in 104 bytes; $VDS_RUN_DIR/.tmp of a project under ~/.cache is about 150.
+    """
+    try:
+        base = os.confstr(65537) if platform.system() == "Darwin" else None  # _CS_DARWIN_USER_TEMP_DIR
+    except (ValueError, OSError):
+        base = None
+    if not base:
+        return None
+    alias = Path(base) / f"vds-{run_id[-6:]}"
+    os.symlink(tmp, alias)
+    return alias
+
+
 def append_record(project: Path, rec: dict) -> None:
     p = project / RUNS_REL
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -347,8 +365,9 @@ def execute(project: Path, flow_id: str, file: str | None, code: str | None, arg
         shutil.copyfile(path, source)
     file_sha = sha256(source)
     tmp.mkdir()
+    alias = short_tmpdir(tmp, run_id)
     env = dict(os.environ, VDS_RUN_DIR=str(run_dir), VDS_RUN_ID=run_id, VDS_FLOW=flow_id, VDS_PROJECT=str(project),
-               PYTHONDONTWRITEBYTECODE="1", TMPDIR=str(tmp), MPLCONFIGDIR=str(tmp), IPYTHONDIR=str(tmp))
+               PYTHONDONTWRITEBYTECODE="1", TMPDIR=str(alias or tmp), MPLCONFIGDIR=str(tmp), IPYTHONDIR=str(tmp))
     started = now()
     print(json.dumps({"run_id": run_id, "run_dir": run_rel, "profile": profile, "file": fid}, ensure_ascii=False), flush=True)
     with open(run_dir / "stdout.txt", "wb") as so, open(run_dir / "stderr.txt", "wb") as se:
@@ -372,6 +391,8 @@ def execute(project: Path, flow_id: str, file: str | None, code: str | None, arg
         for t in threads:
             t.join(timeout=10)
     shutil.rmtree(tmp, ignore_errors=True)
+    if alias is not None and alias.is_symlink():
+        alias.unlink()
     after = snapshot(writable + [run_dir])
     outputs = {}
     for p, sig in sorted(after.items()):

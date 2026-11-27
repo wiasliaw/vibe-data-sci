@@ -753,7 +753,8 @@ def check_sandbox(data_python: str, mutant: str | None, keep: bool) -> int:
             if tmp_secret in res[k] or res[k].startswith("list:"):
                 bad("read", f"stage {stage}: {cases[k]['op']} {cases[k]['path']} in /private/tmp: {res[k][:60]} (DECISIONS 149)")
         run_tmp = os.path.realpath(project / rec["run_dir"] / ".tmp")
-        if probe["tmpdir"] != run_tmp or probe["env_tmp"] != [run_tmp] * 3:
+        if (os.path.realpath(probe["tmpdir"]) != run_tmp or [os.path.realpath(x or "") for x in probe["env_tmp"]] != [run_tmp] * 3
+                or os.path.lexists(probe["env_tmp"][0] or run_tmp)):
             bad("allowed", f"stage {stage}: temp dir {probe['tmpdir']}, env {probe['env_tmp']}; want {run_tmp} (DECISIONS 150)")
         if os.path.exists(run_tmp) or any("/.tmp/" in o for o in outs):
             bad("allowed", f"stage {stage}: {rec['run_dir']}/.tmp survives the run or is an output (DECISIONS 150)")

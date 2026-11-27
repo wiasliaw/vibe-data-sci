@@ -93,7 +93,7 @@ Removes the disposable projects and keeps `$RUN/evidence/`. `claude -p` starts n
 
 - `scripts/doctor.sh`: read-only health check.
 - `scripts/new_project.py DIR [--flow ID] [--stage N] [--git]`: disposable project.
-- `scripts/hook_suite.py [--python PY] [--work DIR] [--keep]`: deterministic suite.
+- `scripts/hook_suite.py [--python PY] [--work DIR] [--keep]`: deterministic suite. Its last section runs library probes through `run.py` without an agent (DECISIONS 155, 161): PyTorch MPS with `DataLoader` workers, TensorFlow, joblib and `multiprocessing` (pool, `Manager`), matplotlib, a notebook, and one epoch of `finetune_torch.py` (Transformers) and `finetune_tf.py` (KerasHub). They need the eval venv (`--data-python`), the network on first use, and about 2 minutes.
 - `scripts/live.py --project DIR --evidence DIR --name NAME [--model M] [--resume S] PROMPT`: one live turn.
 
 ## Known limits

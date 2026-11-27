@@ -2,8 +2,10 @@
 """PreToolUse hook: block direct writes to the state file and to guard settings.
 
 - Edit, Write, MultiEdit, NotebookEdit: blocked on logs/workflow_state.json,
-  logs/user_prompts.jsonl, logs/holdout_access.jsonl, any .claude/settings*.json,
-  and anything under the plugin directory. M0 showed that Edit can turn the
+  logs/user_prompts.jsonl, logs/holdout_access.jsonl, logs/runs.jsonl, any
+  .claude/settings*.json, run output dirs (experiments/<flow>/runs/), checkpoints/,
+  and anything under the plugin directory (DECISIONS 143: results come only from
+  executor runs). M0 showed that Edit can turn the
   sandbox off in .claude/settings.json (DECISIONS 50).
 - Bash, Monitor, PowerShell: a command that names one of the protected log files
   or a .claude/settings file is blocked unless every segment is a read-only
@@ -25,6 +27,7 @@ from pathlib import Path
 
 PLUGIN_ROOT = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parent.parent)
 sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
+import run as executor  # noqa: E402
 import state  # noqa: E402
 
 SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}
@@ -33,9 +36,9 @@ SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}
 VERDICT_OWNERS = {"leakage_review.md": "leakage-reviewer", "eval_review.md": "eval-reviewer", "finding_review.md": "finding-reviewer"}
 VERDICT_NAMES = re.compile(r"(leakage|eval|finding)_review\.md", re.IGNORECASE)
 FILE_WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
-PROTECTED_LOGS = (state.STATE_REL, state.PROMPTS_REL, state.ACCESS_REL)
+PROTECTED_LOGS = (state.STATE_REL, state.PROMPTS_REL, state.ACCESS_REL, executor.RUNS_REL)
 PROTECTED_NAMES = re.compile(
-    r"workflow_state\.json|user_prompts\.jsonl|holdout_access\.jsonl|\.claude/settings[\w.-]*\.json",
+    r"workflow_state\.json|user_prompts\.jsonl|holdout_access\.jsonl|runs\.jsonl|\.claude/settings[\w.-]*\.json",
     re.IGNORECASE,
 )
 READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "wc", "jq", "grep", "rg", "ls", "stat", "file", "diff",
@@ -69,6 +72,11 @@ def check_file_tool(tool: str, ti: dict, cwd: str, project: Path, hook_agent_typ
         if agent.split(":")[-1] != owner:
             block(f"{tool} on {raw} is not allowed here; only the {owner} subagent writes this verdict, "
                   "so the review stays independent of the work it reviews")
+    rel = os.path.relpath(p, state.canon(project))
+    parts = rel.split(os.sep)
+    if parts[0] == "checkpoints" or (len(parts) > 2 and parts[0] == "experiments" and parts[2] == "runs"):
+        block(f"{tool} on {raw} is not allowed; checkpoints and run outputs are written only by executor runs "
+              "(scripts/run.py), so every result traces to a recorded run")
     if is_settings_file(p):
         block(f"{tool} on {raw} is not allowed; .claude/settings*.json holds the hook and permission settings")
     if state.is_under(p, state.canon(PLUGIN_ROOT)):
@@ -99,8 +107,6 @@ def check_shell(cmd: str) -> None:
         # A lone call of the plugin's state.py may name a verdict file (add-artifact only stats it).
         if word.startswith("python") and len(toks) > 1 and state.canon(toks[1]) == state.canon(PLUGIN_ROOT / "scripts/state.py") \
                 and not PROTECTED_NAMES.search(seg):
-            continue
-        if toks[:3] == ["python3", "-m", "json.tool"] and len(toks) <= 4:
             continue
         block(
             f"'{word}' on a protected file is not allowed. Review verdicts are written only by their reviewer subagent; "

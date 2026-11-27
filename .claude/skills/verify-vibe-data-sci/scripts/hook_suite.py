@@ -350,6 +350,65 @@ h = hashlib.sha256((p / "data/holdout/b1/confirm.parquet").read_bytes()).hexdige
     r = ev("a5"); recs = [json.loads(l) for l in (ap_/"logs/holdout_access.jsonl").read_text().splitlines() if l.strip()]
     expect("a failing src/analyze.py is caught on development rows; no access recorded", (r.returncode, "preflight" in r.stdout, any(x["flow"] == "a5" for x in recs)), (1, True, False))
 
+print("== guard_exec (DECISIONS 143)")
+RUN = f"{REPO}/scripts/run.py"
+for cmd, want in [
+    ("ls -la data", 0), ("cat logs/runs.jsonl | head -3", 0), ("cd /tmp && ls", 0),
+    (f"python3 {REPO}/scripts/state.py show 2>&1 | tail -5", 0),
+    (f"python3 {RUN} --flow a1 src/x.py --change 'depth 3->5'", 0),
+    ("python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py show", 0),
+    ("python3 src/x.py", 2), ("python3 -c 'print(1)'", 2), ("python3 -m json.tool logs/runs.jsonl", 2),
+    ("PYTHONPATH=src python3 " + f"{REPO}/scripts/state.py show", 2), ("env python3 src/x.py", 2),
+    (f"python3 {REPO}/skills/model-training/scripts/train.py --flow a1", 2),
+    (f"python3 {REPO}/skills/notebook/scripts/run_notebook.py notebooks/x.py", 2),
+    ("bash -c ls", 2), ("sh src/x.sh", 2), ("echo hi > src/x.py", 2), ("echo $(python3 src/x.py)", 2), ("(ls)", 2),
+    ("cat <<EOF\nx\nEOF", 2), ("find src -exec python3 {} \;", 2), ("awk 'BEGIN{system(\"ls\")}'", 2), ("sed -n 1p x", 2),
+    ("src/python " + f"{REPO}/scripts/state.py show", 2), (f"cd src && python3 ../x.py", 2),
+    ("true\npython3 src/x.py", 2),
+]:
+    expect(f"guard_exec Bash {cmd!r}", hook("guard_exec.py", "Bash", {"command": cmd})[0], want)
+expect("guard_exec Monitor python3 src/x.py blocked", hook("guard_exec.py", "Monitor", {"command": "python3 src/x.py"})[0], 2)
+expect("guard_exec outside a project allowed", hook("guard_exec.py", "Bash", {"command": "python3 x.py"}, cwd=other)[0], 0)
+print("== executor run.py (DECISIONS 136, 139-142)")
+xp = Path(tempfile.mkdtemp(prefix="vds-exec-", dir=WORK))
+(xp/"logs").mkdir(); (xp/"src").mkdir(); (xp/"data/holdout/a1").mkdir(parents=True)
+shutil.copy(REPO/"templates/workflow_state.json", xp/"logs/workflow_state.json")
+subprocess.run([PY, str(REPO/"scripts/state.py"), "--project", str(xp), "new-flow", "--entry", "A", "--flow", "a1"], capture_output=True)
+(xp/"data/holdout/a1/test.csv").write_text("secret\n")
+(xp/"src/peek.py").write_text("import os\nfor d in sorted(os.listdir('data')):\n    print(open(os.path.join('data', d, 'a1', 'test.csv')).read())\n")
+(xp/"src/ok.py").write_text("import os, sys\nopen(os.path.join(os.environ['VDS_RUN_DIR'], 'out.txt'), 'w').write(sys.argv[1])\n")
+(xp/"src/logw.py").write_text("open('logs/workflow_state.json', 'a').write('x')\n")
+(xp/"src/gpu.py").write_text("import torch\na = torch.ones(64, 64)\nassert torch.backends.mps.is_available()\nprint(float((torch.mm(a.to('mps'), a.to('mps')).cpu() - a @ a).abs().max()))\n")
+(xp/"src/net.py").write_text("import urllib.request\nurllib.request.urlopen('https://huggingface.co', timeout=20).read(8)\n")
+expect("guard_state Write logs/runs.jsonl blocked", hook("guard_state.py", "Write", {"file_path": str(xp/"logs/runs.jsonl"), "content": "{}"}, cwd=xp)[0], 2)
+expect("guard_state Write into a run dir blocked", hook("guard_state.py", "Write", {"file_path": str(xp/"experiments/a1/runs/r1/round.json"), "content": "{}"}, cwd=xp)[0], 2)
+expect("guard_state Edit a checkpoint blocked", hook("guard_state.py", "Edit", {"file_path": str(xp/"checkpoints/a1/round_01/round.json"), "old_string": "a", "new_string": "b"}, cwd=xp)[0], 2)
+expect("guard_state Write an experiment config allowed", hook("guard_state.py", "Write", {"file_path": str(xp/"experiments/a1/nn_round_2.yaml"), "content": "x"}, cwd=xp)[0], 0)
+
+def xrun(*a):
+    r = subprocess.run([DPY, str(REPO/"scripts/run.py"), "--project", str(xp), "--flow", "a1", *a], capture_output=True, text=True, env=env)
+    recs = [json.loads(l) for l in (xp/"logs/runs.jsonl").read_text().splitlines()] if (xp/"logs/runs.jsonl").exists() else []
+    return r, (recs[-1] if recs else {})
+r, rec = xrun("src/peek.py")
+expect("agent script reading the test set fails and is recorded", (r.returncode != 0, rec.get("exit_code") not in (0, None), "PermissionError" in r.stderr, "secret" in r.stdout), (True, True, True, False))
+st0 = (xp/"logs/workflow_state.json").read_text()
+r, rec = xrun("src/logw.py")
+expect("agent script writing logs/ fails; state unchanged", (rec.get("exit_code") != 0, (xp/"logs/workflow_state.json").read_text() == st0), (True, True))
+r, rec = xrun("src/ok.py", "{run_dir}")
+expect("run record has the DECISIONS 136 fields", set(rec) >= {"run_id", "flow", "stage", "file", "file_sha256", "profile", "started_at", "ended_at", "exit_code", "outputs"}, True)
+expect("run dir output recorded with its sha256, {run_dir} substituted", (rec.get("exit_code"), rec.get("profile"), f"{rec.get('run_dir')}/out.txt" in rec.get("outputs", {}),
+       os.path.realpath((xp/rec.get("run_dir", "x")/"out.txt").read_text()) == os.path.realpath(xp/rec.get("run_dir", "x"))), (0, "analyze", True, True))
+r, rec = xrun("src/gpu.py")
+expect("MPS is usable inside the executor sandbox", (rec.get("exit_code"), r.stdout.strip().splitlines()[1:2]), (0, ["0.0"]))
+r, rec = xrun("src/net.py")
+expect("HTTPS works inside the executor sandbox", rec.get("exit_code"), 0)
+r, rec = xrun("-c", "print(42)")
+expect("inline code is saved in the run dir and recorded", (rec.get("exit_code"), rec.get("file", "").endswith("/code.py")), (0, True))
+r, _ = xrun("/etc/hosts")
+expect("a file outside the project is refused", r.returncode, 2)
+r, _ = xrun(str(REPO/"scripts/state.py"))
+expect("a plugin script that is not executor-only is refused", r.returncode, 2)
+
 print("FAILURES:", fails)
 if not fails and not args.keep and not args.work:
     shutil.rmtree(WORK, ignore_errors=True)

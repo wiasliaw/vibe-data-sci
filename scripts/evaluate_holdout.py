@@ -13,9 +13,10 @@ older than src/; the best round has no checkpoint.
 How the model is applied without letting agent code see the test target
 (MANIFEST: it executes no code passed in by the agent):
   - it takes no code, command or path to run from its arguments;
-  - it runs the project's fixed entry point src/predict.py inside an OS sandbox
-    that cannot read data/holdout/, cannot write anywhere in the project, and has
-    no network. The sandbox gets the test features only, never the target;
+  - it runs the project's fixed entry point src/predict.py inside the executor's
+    `evaluate` sandbox (scripts/run.py, DECISIONS 140): it cannot read data/holdout/,
+    writes only its temp dir, and has no network. It gets the test features only,
+    never the target;
   - before touching the test set it runs the same sandboxed call on development
     rows, so an interface error costs nothing.
 macOS uses sandbox-exec (tested). Linux uses bubblewrap (NOT verified on real
@@ -38,7 +39,6 @@ import fcntl
 import hashlib
 import json
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -47,6 +47,7 @@ from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
+import run as executor  # noqa: E402
 import state  # noqa: E402
 
 PREDICT_TIMEOUT = 3600
@@ -147,25 +148,6 @@ def additional_scores(brief: dict, y_true, pred) -> list[dict]:
     return out
 
 
-def sandbox_cmd(project: Path, tmp: Path, argv: list[str]) -> list[str]:
-    proj = os.path.realpath(project)
-    t = os.path.realpath(tmp)
-    if platform.system() == "Darwin" and shutil.which("sandbox-exec"):
-        prof = tmp / "predict.sb"
-        prof.write_text(
-            "(version 1)\n(allow default)\n"
-            f'(deny file-read* (subpath "{proj}/data/holdout"))\n'
-            f'(deny file-write* (subpath "{proj}"))\n'
-            f'(allow file-write* (subpath "{t}"))\n'
-            "(deny network*)\n")
-        return ["sandbox-exec", "-f", str(prof)] + argv
-    if platform.system() == "Linux" and shutil.which("bwrap"):
-        # NOT verified on real hardware.
-        return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-                "--tmpfs", f"{proj}/data/holdout", "--bind", t, t, "--unshare-net", "--chdir", proj, "--"] + argv
-    raise Refused("no OS sandbox to run src/predict.py in (macOS sandbox-exec or Linux bwrap); refusing to evaluate")
-
-
 def run_predictor(project: Path, py: str, X, model: Path, state_dir: Path, label: str) -> tuple:
     import pandas as pd
     tmp = Path(tempfile.mkdtemp(prefix=f"vds-eval-{label}-"))
@@ -174,7 +156,7 @@ def run_predictor(project: Path, py: str, X, model: Path, state_dir: Path, label
         X.to_parquet(tmp / "x.parquet", index=False)
         argv = [py, str(project / "src/predict.py"), "--input", str(tmp / "x.parquet"), "--output", str(tmp / "pred.parquet"),
                 "--model", str(model), "--state-dir", str(state_dir)]
-        r = subprocess.run(sandbox_cmd(project, tmp, argv), cwd=project, capture_output=True, text=True, timeout=PREDICT_TIMEOUT)
+        r = subprocess.run(executor.sandbox_argv(project, [tmp], False, argv), cwd=project, capture_output=True, text=True, timeout=PREDICT_TIMEOUT)
         if r.returncode:
             return None, r.stderr.strip().splitlines()[-15:]
         pred = pd.read_parquet(tmp / "pred.parquet")
@@ -192,7 +174,7 @@ def run_analyzer(project: Path, py: str, df, label: str) -> tuple:
     try:
         df.to_parquet(tmp / "x.parquet", index=False)
         argv = [py, str(project / "src/analyze.py"), "--input", str(tmp / "x.parquet"), "--output", str(tmp / "out.json")]
-        r = subprocess.run(sandbox_cmd(project, tmp, argv), cwd=project, capture_output=True, text=True, timeout=PREDICT_TIMEOUT)
+        r = subprocess.run(executor.sandbox_argv(project, [tmp], False, argv), cwd=project, capture_output=True, text=True, timeout=PREDICT_TIMEOUT)
         if r.returncode:
             return None, r.stderr.strip().splitlines()[-15:]
         try:
@@ -392,7 +374,7 @@ def main() -> int:
     a = ap.parse_args()
     try:
         out = run(a)
-    except (Refused, state.StateError) as e:
+    except (Refused, executor.Refused, state.StateError) as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False))
         return 1
     print(json.dumps(out, ensure_ascii=False, indent=1))

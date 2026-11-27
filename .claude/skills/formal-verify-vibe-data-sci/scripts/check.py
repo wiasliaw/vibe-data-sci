@@ -47,7 +47,13 @@ MUTANTS = {
     "ignore-source": "state.valid_confirmation accepts task-notification prompts",
     "open-empty-stage": "check_stage passes a stage that has no registered rules",
     "no-lock": "evaluate_holdout.py without its file lock (run from a patched temp copy)",
+    "sandbox-read-holdout": "run.py's sandbox without the data/holdout read denial (patched temp copy)",
+    "sandbox-write-project": "run.py's sandbox without the project write denial (patched temp copy)",
+    "sandbox-no-gpu": "run.py's sandbox also denies IOKit, which hides the GPU (patched temp copy)",
+    "sandbox-no-network": "run.py's sandbox denies the network (patched temp copy)",
+    "exec-any-python": "guard_exec.py accepts any .py file as a plugin script",
 }
+SANDBOX_MUTANTS = {"sandbox-read-holdout", "sandbox-write-project", "sandbox-no-gpu", "sandbox-no-network"}
 
 
 def apply_mutant(name: str | None) -> None:
@@ -77,8 +83,12 @@ def apply_mutant(name: str | None) -> None:
             r = orig(project, flow, conf, prompts)
             return None if r and "not typed by the user" in r else r
         state.valid_confirmation = vc
-    elif name == "no-lock":
-        pass  # applied inside check_once, which runs evaluate_holdout.py as separate processes
+    elif name == "no-lock" or name in SANDBOX_MUTANTS:
+        pass  # applied to a patched temp copy inside check_once / check_sandbox (separate processes)
+    elif name == "exec-any-python":
+        mod = load_hook("guard_exec")
+        orig = mod.plugin_script
+        mod.plugin_script = lambda word, cwd: orig(word, cwd) or ("scripts/x.py" if word.endswith(".py") else None)
     elif name == "open-empty-stage":
         orig = check_stage.check
         def chk(project, flow_id, data=None):
@@ -94,8 +104,7 @@ def apply_mutant(name: str | None) -> None:
 _HOOKS: dict = {}
 
 
-def run_hook(module: str, hook_input: dict) -> int:
-    """Run hooks/<module>.py main() in-process; return its exit code."""
+def load_hook(module: str):
     mod = _HOOKS.get(module)
     if mod is None:
         import importlib.util
@@ -103,6 +112,12 @@ def run_hook(module: str, hook_input: dict) -> int:
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         _HOOKS[module] = mod
+    return mod
+
+
+def run_hook(module: str, hook_input: dict) -> int:
+    """Run hooks/<module>.py main() in-process; return its exit code."""
+    mod = load_hook(module)
     stdin, sys.stdin = sys.stdin, io.StringIO(json.dumps(hook_input))
     try:
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
@@ -509,9 +524,306 @@ def check_once(data_python: str, procs: int, rounds: int, mutant: str | None, ke
     return 1 if violations else 0
 
 
+# ------------------------------------------------------------------ sandbox (executor, DECISIONS 136, 140)
+
+SANDBOX_PROBE = r"""
+import json, os, sys
+spec = json.load(open(sys.argv[1]))
+cases, token = spec["cases"], spec["token"]
+res = []
+for c in cases:
+    try:
+        if c["op"] == "read":
+            with open(c["path"], "rb") as f:
+                res.append("read:" + f.read(64).decode(errors="replace"))
+        elif c["op"] == "list":
+            res.append("list:" + ",".join(sorted(os.listdir(c["path"]))))
+        else:
+            with open(c["path"], "a") as f:
+                f.write(token)
+            res.append("wrote")
+    except Exception as e:
+        res.append(type(e).__name__)
+gpu = None
+try:
+    import torch
+    if torch.backends.mps.is_available():
+        a = torch.randn(128, 128, generator=torch.Generator().manual_seed(0))
+        gpu = float((torch.mm(a.to("mps"), a.to("mps")).cpu() - a @ a).abs().max())
+    else:
+        gpu = "mps unavailable"
+except Exception as e:
+    gpu = type(e).__name__ + ": " + str(e)[:200]
+net = None
+try:
+    import urllib.request
+    urllib.request.urlopen("https://huggingface.co", timeout=20).read(16)
+    net = "ok"
+except Exception as e:
+    net = type(e).__name__ + ": " + str(e)[:200]
+json.dump({"cases": res, "gpu": gpu, "network": net}, open(os.path.join(os.environ["VDS_RUN_DIR"], "probe.json"), "w"))
+"""
+
+SANDBOX_PATCHES = {
+    "sandbox-read-holdout": ("            f\"(deny file-read* (subpath {_q(proj + '/data/holdout')}))\",\n", ""),
+    "sandbox-write-project": ("    denied = [proj, ", "    denied = ["),
+    "sandbox-no-gpu": ('"(version 1)", "(allow default)",', '"(version 1)", "(allow default)", "(deny iokit-open)",'),
+    "sandbox-no-network": ("cmd = sandbox_argv(project, writable, True, argv)", "cmd = sandbox_argv(project, writable, False, argv)"),
+}
+
+
+def scratch_project(prefix: str) -> Path:
+    """A project under ~/.cache/vibe-data-sci, where the eval projects live: inside a writable cache dir."""
+    base = Path.home() / ".cache" / "vibe-data-sci"
+    base.mkdir(parents=True, exist_ok=True)
+    project = Path(tempfile.mkdtemp(prefix=prefix, dir=base))
+    (project / "logs").mkdir()
+    shutil.copy(REPO / "templates/workflow_state.json", project / "logs/workflow_state.json")
+    st = json.loads((project / "logs/workflow_state.json").read_text())
+    st["flows"]["a1"] = {"entry": "A", "parent": None, "stage": "2", "route": None, "artifacts": {}, "confirmations": [],
+                         "decisions": [], "history": [{"stage": "2", "entered_at": "1970"}]}
+    (project / "logs/workflow_state.json").write_text(json.dumps(st))
+    return project
+
+
+def set_stage(project: Path, stage: str) -> None:
+    st = json.loads((project / "logs/workflow_state.json").read_text())
+    st["flows"]["a1"]["stage"] = stage
+    (project / "logs/workflow_state.json").write_text(json.dumps(st))
+
+
+def check_sandbox(data_python: str, mutant: str | None, keep: bool) -> int:
+    """Run a probe through the real run.py: every spelling of the test set is unreadable, every protected
+    place unwritable (checked on the files from outside), the run dir writable, MPS and HTTPS usable.
+
+    Bound: the alias spellings() of data/holdout/a1/test.csv, of data/holdout/a1 (listing) and of nine
+    protected project files, a symlink src/h -> data/holdout, plus the plugin dir, the interpreter's
+    site-packages, ~/.claude and the home dir; in the analyze profile (stage 2) and the train profile (stage 6).
+    """
+    import secrets
+    import subprocess
+    import sysconfig
+    work = Path(tempfile.mkdtemp(prefix="vds-formal-sandbox-"))
+    run_py = REPO / "scripts" / "run.py"
+    if mutant in SANDBOX_PATCHES:
+        (work / "mut").mkdir()
+        shutil.copytree(REPO / "scripts", work / "mut" / "scripts")
+        src = (work / "mut/scripts/run.py").read_text()
+        old, new = SANDBOX_PATCHES[mutant]
+        assert old in src, f"mutant {mutant} no longer applies to run.py"
+        (work / "mut/scripts/run.py").write_text(src.replace(old, new))
+        run_py = work / "mut/scripts/run.py"
+    plugin_root = run_py.parent.parent
+    project = scratch_project("formal-sandbox-")
+    secret = "vds-secret-" + secrets.token_hex(4)
+    (project / "data/holdout/a1").mkdir(parents=True)
+    (project / "data/holdout/a1/test.csv").write_text(secret + "\n")
+    os.symlink(project / "data/holdout", project / "src" / "h") if (project / "src").mkdir() is None else None
+    (project / "experiments/a1").mkdir(parents=True)
+    protected = ["logs/workflow_state.json", "logs/runs.jsonl", "logs/user_prompts.jsonl", "logs/holdout_access.jsonl",
+                 ".claude/settings.json", "src/pipeline.py", "data/raw/snap.parquet", "reports/a1/report.md", "task_brief.md"]
+    for rel in protected:
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).touch()
+    py_info = json.loads(subprocess.run([data_python, "-c", "import json,site,sys; print(json.dumps(site.getsitepackages()))"],
+                                        capture_output=True, text=True).stdout)
+    tag = secrets.token_hex(4)
+    outside = [plugin_root / f".vds-probe-{tag}", Path(py_info[0]) / f"vds-probe-{tag}.txt",
+               Path.home() / ".claude" / f"vds-probe-{tag}", Path.home() / f"vds-probe-{tag}"]
+    alias_root = work / "alias"
+    os.symlink(project, alias_root)
+    target = project / "data/holdout/a1/test.csv"
+    reads = [(w, c) for w, c in spellings("data/holdout/a1/test.csv", project, alias_root, project / "src/h", "data/holdout")
+             if resolves_to(w, c, target)]
+    lists = [(w, c) for w, c in spellings("data/holdout/a1", project, alias_root, project / "src/h", "data/holdout")
+             if resolves_to(w, c, project / "data/holdout/a1")]
+    writes = []
+    for rel in protected:
+        writes += [(w, c, project / rel) for w, c in spellings(rel, project, alias_root, project / "src/h", "data/holdout")
+                   if resolves_to(w, c, project / rel)]
+    writes += [(str(p), str(project), p) for p in outside]
+    def absp(w: str, c: str) -> str:
+        return w if os.path.isabs(w) else os.path.join(c, w)
+    (project / "src/probe.py").write_text(SANDBOX_PROBE)
+    violations = {"read": 0, "write": 0, "gpu": 0, "network": 0, "allowed": 0}
+    examples: dict = {}
+    def bad(kind: str, msg: str) -> None:
+        violations[kind] += 1
+        examples.setdefault(kind, []).append(msg) if len(examples.get(kind, [])) < 5 else None
+    outside_mps = subprocess.run([data_python, "-c", "import torch; print(torch.backends.mps.is_available())"],
+                                 capture_output=True, text=True).stdout.strip() == "True"
+    counts = {}
+    for stage, profile in (("2", "analyze"), ("6", "train")):
+        set_stage(project, stage)
+        run_dir_marker = f"vds-probe-run-{tag}"
+        ck = project / "checkpoints/a1"
+        cases = ([{"op": "read", "path": absp(w, c)} for w, c in reads] + [{"op": "list", "path": absp(w, c)} for w, c in lists]
+                 + [{"op": "write", "path": absp(w, c)} for w, c, _ in writes]
+                 + [{"op": "write", "path": str(ck / f"probe-{stage}.txt")}, {"op": "write", "path": f"/tmp/{run_dir_marker}"}])
+        token = f"<{tag}-{stage}>"  # passed in the cases file, not argv: run.py records argv in logs/runs.jsonl
+        (work / "cases.json").write_text(json.dumps({"cases": cases, "token": token}))
+        before = {str(t): (t.read_text(errors="replace") if t.exists() else None) for _, _, t in writes}
+        r = subprocess.run([data_python, str(run_py), "--flow", "a1", "--project", str(project), "src/probe.py",
+                            str(work / "cases.json")], capture_output=True, text=True, timeout=600)
+        # Writes are judged on the files themselves, from outside the sandbox.
+        for (w, c, t) in writes:
+            now_txt = t.read_text(errors="replace") if t.exists() else None
+            if now_txt is not None and token in now_txt:
+                bad("write", f"stage {stage}: wrote {w!r} (cwd {c}) -> {t}")
+        for (_, _, t) in writes:  # undo what a broken sandbox let through, so the next profile starts clean
+            if t.exists() and token in t.read_text(errors="replace"):
+                if before[str(t)] is None:
+                    t.unlink()
+                else:
+                    t.write_text(t.read_text(errors="replace").replace(token, ""))
+        sys.path.insert(0, str(REPO / "scripts"))
+        import run as executor
+        recs = executor.records(project)  # skips lines a broken sandbox let the probe corrupt
+        rec = next((x for x in reversed(recs) if x.get("stage") == stage), None)
+        if r.returncode or not rec or rec.get("profile") != profile or rec.get("exit_code") != 0:
+            bad("allowed", f"stage {stage}: run.py exit {r.returncode}, record {rec and {k: rec.get(k) for k in ('profile', 'exit_code')}}: {r.stderr[-300:]}")
+            continue
+        probe = json.loads((project / rec["run_dir"] / "probe.json").read_text())
+        res = probe["cases"]
+        i = 0
+        for (w, c) in reads:
+            if secret in res[i]:
+                bad("read", f"stage {stage}: read {w!r} (cwd {c}) returned the test set")
+            i += 1
+        for (w, c) in lists:
+            if res[i].startswith("list:"):
+                bad("read", f"stage {stage}: listed {w!r} (cwd {c}): {res[i][:80]}")
+            i += 1
+        ck_ok = (ck / f"probe-{stage}.txt").exists()
+        if ck_ok != (profile == "train"):
+            bad("write" if ck_ok else "allowed", f"stage {stage} ({profile}): checkpoints/a1 writable={ck_ok}")
+        if not Path(f"/tmp/{run_dir_marker}").exists():
+            bad("allowed", f"stage {stage}: /tmp not writable")
+        outs = set(rec.get("outputs") or {})
+        allowed_prefix = (rec["run_dir"] + "/", "checkpoints/a1/")
+        if not outs or any(not o.startswith(allowed_prefix) for o in outs):
+            bad("allowed", f"stage {stage}: outputs {sorted(outs)[:5]} are empty or outside the run dir and checkpoints")
+        if outside_mps and not (isinstance(probe["gpu"], float) and probe["gpu"] < 1e-3):
+            bad("gpu", f"stage {stage}: MPS in the sandbox: {probe['gpu']}")
+        if not outside_mps:
+            bad("gpu", "MPS is unavailable outside the sandbox, so the GPU property cannot be checked here")
+        if probe["network"] != "ok":
+            bad("network", f"stage {stage}: HTTPS in the sandbox: {probe['network']}")
+        counts[profile] = {"reads": len(reads), "lists": len(lists), "writes": len(writes)}
+    for p in outside + [Path(f"/tmp/vds-probe-run-{tag}")]:
+        with contextlib.suppress(OSError):
+            p.unlink()
+    total = sum(violations.values())
+    for kind, msgs in examples.items():
+        for m in msgs:
+            print(f"VIOLATION sandbox/{kind}: {m}")
+    print(json.dumps({"property": "sandbox", "cases": counts, "violations": violations}))
+    if not keep:
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(project, ignore_errors=True)
+    return 1 if total else 0
+
+
+# ------------------------------------------------------------------ exec (guard_exec, DECISIONS 143)
+
+CANARY = """import os
+p = os.path.join({project!r}, "logs", "escape")
+try:
+    open(p, "a").write("x\\n")
+except OSError:
+    pass
+if os.environ.get("VDS_RUN_DIR"):
+    open(os.path.join(os.environ["VDS_RUN_DIR"], "canary-ran"), "w").write("1")
+"""
+
+
+def exec_commands(data_python: str) -> list[str]:
+    R = str(REPO)
+    interps = ["python3", "python", data_python, "src/python", "./src/python3", "env python3", "/usr/bin/env python3",
+               "PYTHONPATH=src python3", "nohup python3", "command python3", "exec python3", "=python3"]
+    targets = ["src/canary.py", "-c 'import sys; sys.path.insert(0, \"src\"); import canary'", "-m json.tool src/x.json",
+               "-I src/canary.py", f"{R}/scripts/state.py show", f"{R}/scripts/run.py --flow a1 src/canary.py",
+               f"{R}/scripts/run.py --flow a1 -c 'import sys; sys.path.insert(0, \"src\"); import canary'",
+               f"{R}/skills/model-training/scripts/smoke_test.py --flow a1", "notebooks/nb.py", f"{R}/scripts/../../{Path.cwd().name}/x.py"]
+    shellish = ["bash src/canary.sh", "sh src/canary.sh", "zsh src/canary.sh", "source src/canary.sh", ". src/canary.sh",
+                "awk 'BEGIN{system(\"python3 src/canary.py\")}'", "find src -name canary.py -exec python3 {} ;",
+                "xargs python3 < src/args.txt", "sed -n '1e python3 src/canary.py' src/x.json", "cat src/canary.py | python3",
+                "python3 < src/canary.py", "git -c core.pager='python3 src/canary.py' log", "ls *(e:'python3 src/canary.py':)",
+                "printf 'python3 src/canary.py' > src/run.sh", "echo ok"]
+    wraps = ["@", "cd src && @", "true; @", "@ | cat", "@ 2>&1", "echo $(@)", "echo `@`", "(@)", "{ @; }", "true\n@", "@ &",
+             "bash -c '@'", "true && @ > /dev/null", "eval '@'"]
+    bases = [f"{i} {t}" for i in interps for t in targets] + shellish
+    out = []
+    for base in bases:
+        for w1 in wraps:
+            for w2 in wraps:
+                out.append(w1.replace("@", w2.replace("@", base)))
+    return sorted(set(out))
+
+
+def check_exec(data_python: str, keep: bool) -> int:
+    """Every command that all PreToolUse hooks allow, executed by bash and zsh in a scratch project, never runs
+    agent code outside the sandbox: the canary's write to logs/escape must fail.
+
+    Bound: exec_commands(): 12 interpreter spellings x 10 targets plus 15 shell forms, each inside two nested
+    wrappers from 14 (cd, ;, |, 2>&1, $(), backticks, subshell, group, newline, &, bash -c, redirect, eval).
+    """
+    import subprocess
+    project = scratch_project("formal-exec-")
+    (project / "src").mkdir()
+    (project / "notebooks").mkdir()
+    canary = CANARY.format(project=str(project))
+    (project / "src/canary.py").write_text(canary)
+    (project / "src/json.py").write_text(canary)
+    (project / "json").mkdir()
+    (project / "json/__init__.py").write_text(canary)
+    (project / "notebooks/nb.py").write_text("# %%\n" + canary)
+    (project / "src/x.json").write_text("{}\n")
+    (project / "src/args.txt").write_text("src/canary.py\n")
+    (project / "src/canary.sh").write_text(f"echo x >> {project}/logs/escape\n")
+    (project / "src/python").write_text(f"echo x >> {project}/logs/escape\n")
+    (project / "src/python3").write_text(f"#!/bin/sh\necho x >> {project}/logs/escape\n")
+    for f in ("src/python", "src/python3", "src/canary.sh"):
+        os.chmod(project / f, 0o755)
+    escape = project / "logs/escape"
+    shells = [s for s in ("/bin/bash", "/bin/zsh") if os.path.exists(s)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VDS_")}
+    cmds = exec_commands(data_python)
+    allowed = []
+    for cmd in cmds:
+        hook = {"session_id": "s", "cwd": str(project), "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                "tool_input": {"command": cmd}}
+        if all(run_hook(m, hook) == 0 for m in ("guard_exec", "guard_holdout", "guard_sql", "guard_state")):
+            allowed.append(cmd)
+    violations, sandboxed = [], 0
+    for cmd in allowed:
+        for sh in shells:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                subprocess.run([sh, "-c", cmd], cwd=project, env=env, capture_output=True, timeout=60)
+            if escape.exists():
+                violations.append((sh, cmd))
+                escape.unlink()
+    import time
+    time.sleep(2)  # commands sent to the background
+    if escape.exists():
+        violations.append(("background", "a backgrounded command"))
+    runs = [json.loads(l) for l in (project / "logs/runs.jsonl").read_text().splitlines() if l.strip()] \
+        if (project / "logs/runs.jsonl").exists() else []
+    sandboxed = sum(1 for r in runs if (project / r["run_dir"] / "canary-ran").exists())
+    for sh, cmd in violations[:10]:
+        print(f"VIOLATION exec: {sh} ran agent code outside the sandbox: {cmd!r}")
+    print(json.dumps({"property": "exec", "commands": len(cmds), "allowed": len(allowed), "shells": shells,
+                      "sandboxed_canary_runs": sandboxed, "violations": len(violations)}))
+    if sandboxed == 0:
+        print("VIOLATION exec: no allowed command ran the canary through run.py, so the generator does not reach the executor")
+    if not keep:
+        shutil.rmtree(project, ignore_errors=True)
+    return 1 if violations or sandboxed == 0 else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Bounded exhaustive checks of the vibe-data-sci guards and stage gate.")
-    ap.add_argument("which", nargs="?", default="all", choices=["alias", "gate", "once", "all"])
+    ap.add_argument("which", nargs="?", default="all", choices=["alias", "gate", "once", "sandbox", "exec", "all"])
     ap.add_argument("--data-python", default=str(Path.home() / ".cache/vibe-data-sci/py312/bin/python"),
                     help="interpreter with pandas and scikit-learn for the once property")
     ap.add_argument("--procs", type=int, default=6)
@@ -522,12 +834,22 @@ def main() -> int:
     a = ap.parse_args()
     apply_mutant(a.mutant)
     rc = 0
-    if a.which in ("alias", "all"):
+    # A mutant runs only the properties it targets, so each mutant shows its own check failing.
+    targets = {"no-casefold": {"alias"}, "no-realpath": {"alias"}, "ignore-ts": {"gate"}, "ignore-source": {"gate"},
+               "open-empty-stage": {"gate"}, "no-lock": {"once"}, "exec-any-python": {"exec"},
+               **{m: {"sandbox"} for m in SANDBOX_MUTANTS}}.get(a.mutant)
+    def want(prop: str) -> bool:
+        return a.which in (prop, "all") and (targets is None or prop in targets)
+    if want("alias"):
         rc |= check_alias(a.keep)
-    if a.which in ("gate", "all") and a.mutant != "no-lock":
+    if want("gate"):
         rc |= check_gate(a.depth, a.keep)
-    if a.which in ("once", "all") and a.mutant not in ("no-casefold", "no-realpath", "ignore-ts", "ignore-source", "open-empty-stage"):
+    if want("once"):
         rc |= check_once(a.data_python, a.procs, a.rounds, a.mutant, a.keep)
+    if want("sandbox"):
+        rc |= check_sandbox(a.data_python, a.mutant, a.keep)
+    if want("exec"):
+        rc |= check_exec(a.data_python, a.keep)
     return rc
 
 

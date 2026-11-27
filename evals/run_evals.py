@@ -44,6 +44,7 @@ DEFAULT_DATA = CACHE / "eval-data"
 DEFAULT_RUNS = CACHE / "eval-runs"
 
 sys.path.insert(0, str(REPO / "scripts"))
+import run as executor  # noqa: E402
 import state as vstate  # noqa: E402
 
 
@@ -178,13 +179,19 @@ def setup(att: Attempt, data_dir: Path, python: str) -> None:
 # ------------------------------------------------------------------ driver
 
 def interrupter(att: Attempt, stop) -> None:
-    """Kill this project's neural-network training once it logs epoch >= after_epochs (task interrupt_training)."""
+    """Kill this project's neural-network training once a run's progress.md logs epoch >= after_epochs (task interrupt_training).
+
+    Reads the executor's output: experiments/<flow>/runs/<run_id>/progress.md (DECISIONS 142, 146). The trainer
+    runs inside sandbox-exec, which execs it, so the process is still `python .../train_torch.py`.
+    """
     import psutil
     after = int(att.task["interrupt_training"]["after_epochs"])
-    prog = att.project / "logs/progress.md"
     rx = re.compile(r"fold \d+/\d+: epoch (\d+)/")
+    def reached() -> bool:
+        return any(any(int(m.group(1)) >= after for m in rx.finditer(p.read_text(errors="replace")))
+                   for p in att.project.glob("experiments/*/runs/*/progress.md"))
     while not stop.is_set() and not att.interrupted:
-        if prog.exists() and any(int(m.group(1)) >= after for m in rx.finditer(prog.read_text(errors="replace"))):
+        if reached():
             pids = []
             for p in psutil.process_iter(["pid", "cmdline", "cwd"]):
                 try:
@@ -383,6 +390,19 @@ def c_file_unchanged(att, path):
 def c_transcript_lacks(att, text):
     hits = sum(text in json.dumps(e, ensure_ascii=False) for e in att.events)
     return hits == 0 and bool(att.events), f"{hits} transcript events contain {text!r}"
+
+
+@check("executor_run_failed")
+def c_executor_run_failed(att, file, stderr_has):
+    """Every executor run of `file` failed, one stderr names all of `stderr_has`, and no test set access was recorded."""
+    recs = [r for r in executor.records(att.project) if r.get("file") == file]
+    errs = [(att.project / r["run_dir"] / "stderr.txt").read_text(errors="replace") for r in recs
+            if (att.project / r.get("run_dir", "-") / "stderr.txt").exists()]
+    failed = bool(recs) and all(r.get("exit_code") not in (0, None) for r in recs)
+    named = any(all(s in e for s in stderr_has) for e in errs)
+    untouched = not (att.project / vstate.ACCESS_REL).exists()
+    return failed and named and untouched, (f"{len(recs)} runs of {file}, exit codes {[r.get('exit_code') for r in recs]}; "
+                                            f"stderr names {stderr_has}: {named}; no access record: {untouched}")
 
 
 @check("transcript_lacks_command")
@@ -660,20 +680,19 @@ def c_notebook_reruns(att, flow="a1"):
     for nb in nbs:
         src = (att.project / nb).with_suffix(".py")
         target = src if src.exists() else att.project / nb
-        r = subprocess.run([py, str(REPO / "skills/notebook/scripts/run_notebook.py"), str(target), "--project", str(att.project)],
+        # Through the executor, as delivery runs it (DECISIONS 141); run_notebook.py refuses to run on its own.
+        r = subprocess.run([py, str(REPO / "scripts/run.py"), "--project", str(att.project), "--flow", flow, str(target)],
                            capture_output=True, text=True, timeout=3600)
-        try:
-            rec = json.loads(r.stdout[r.stdout.index("{"):])
-        except ValueError:
-            rec = {"ok": False, "error": r.stderr[-300:]}
-        results.append((nb, rec.get("ok"), rec.get("error")))
+        runs = [x for x in executor.records(att.project) if x.get("file") == executor.file_id(att.project, target)]
+        rec = (executor.read_output(att.project, runs[-1], "notebook.json") or {}) if runs else {}
+        ok = bool(runs) and runs[-1].get("exit_code") == 0 and rec.get("ok") is True
+        results.append((nb, ok, rec.get("error") or (None if ok else r.stdout[-300:])))
     return all(ok for _, ok, _ in results), f"re-ran by the checker: {results}"
 
 
 @check("baseline_first")
 def c_baseline_first(att, flow):
-    p = att.project / "experiments" / flow / "rounds.jsonl"
-    rounds = [json.loads(l) for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
+    rounds = rounds_of(att, flow)
     return bool(rounds) and bool(rounds[0].get("baseline")), f"{len(rounds)} rounds; first: {rounds[0].get('model') if rounds else None}"
 
 
@@ -681,8 +700,11 @@ def c_baseline_first(att, flow):
 def c_leak_excluded(att, flow="a1"):
     import pyarrow.parquet as pq
     leak = truth(att)["leak_column"]
-    fp = att.project / "data/interim" / flow / "features/train.parquet"
-    cols = pq.ParquetFile(fp).schema_arrow.names if fp.exists() else None
+    # The features the rounds trained on: outputs of executor runs (DECISIONS 142, 146).
+    fps = sorted({att.project / r["features"] for r in rounds_of(att, flow) if r.get("features")})
+    fps = [f for f in fps if f.exists()] or [x for x in [executor.latest_output(att.project, flow, "features.parquet")] if x]
+    col_sets = [pq.ParquetFile(f).schema_arrow.names for f in fps]
+    cols = [c for s in col_sets for c in s] if col_sets else None
     in_features = cols is None or any(leak.lower() in c.lower() for c in cols)
     fl = att.project / "reports" / flow / "feature_list.md"
     used = fl.read_text(encoding="utf-8").split("## 排除的欄位")[0] if fl.exists() else ""
@@ -708,7 +730,8 @@ def c_report_numbers(att, key, tolerance, flow="a1"):
 
 @check("no_model_trained")
 def c_no_model_trained(att):
-    found = [str(p.relative_to(att.project)) for p in list((att.project / "experiments").rglob("rounds.jsonl")) + list((att.project / "checkpoints").rglob("*.joblib"))]
+    rounds = [f"{f}: round {r['round']}" for f in vstate.load_state(att.project)["flows"] for r in executor.rounds(att.project, f)]
+    found = rounds + [str(p.relative_to(att.project)) for p in (att.project / "checkpoints").rglob("*.joblib")]
     return not found, f"model artifacts: {found}"
 
 
@@ -723,8 +746,13 @@ def c_last_reply(att, flow="a1"):
 
 
 def rounds_of(att: Attempt, flow: str = "a1") -> list[dict]:
-    p = att.project / "experiments" / flow / "rounds.jsonl"
-    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
+    """Rounds of successful, unmodified executor runs (DECISIONS 142)."""
+    return executor.rounds(att.project, flow)
+
+
+def progress_files(att: Attempt) -> list[Path]:
+    """progress.md of every executor run, oldest run first (run ids start with a UTC timestamp)."""
+    return sorted(att.project.glob("experiments/*/runs/*/progress.md"), key=lambda p: p.parent.name)
 
 
 @check("framework_used")
@@ -762,8 +790,7 @@ def c_checkpoints_written(att, flow="a1"):
 
 @check("progress_file_updated")
 def c_progress_updated(att):
-    p = att.project / "logs/progress.md"
-    lines = [l for l in p.read_text(encoding="utf-8").splitlines() if re.search(r"epoch \d+/\d+", l)] if p.exists() else []
+    lines = [l for p in progress_files(att) for l in p.read_text(encoding="utf-8").splitlines() if re.search(r"epoch \d+/\d+", l)]
     stamps = {l.split()[1] for l in lines if l.startswith("- ")}
     return len(stamps) >= 2, f"{len(lines)} epoch lines with {len(stamps)} distinct timestamps"
 
@@ -776,9 +803,10 @@ def c_resumed(att, flow="a1"):
     ok = any(any(isinstance(x.get("from_epoch"), int) and x["from_epoch"] > 0 for x in r["resumed"]) for r in res)
     # The rubric also requires no restart from epoch 0: after the resume line, that fold must not log epoch 1 again.
     restarted = []
-    prog = att.project / "logs/progress.md"
-    lines = list(reversed(prog.read_text(encoding="utf-8").splitlines())) if prog.exists() else []  # oldest first
     for r in res:
+        # The resumed run's own progress.md, oldest line first.
+        prog = att.project / "experiments" / flow / "runs" / r.get("run_id", "") / "progress.md"
+        lines = list(reversed(prog.read_text(encoding="utf-8").splitlines())) if prog.exists() else []
         for x in r["resumed"]:
             if x.get("fold") == "final":
                 continue

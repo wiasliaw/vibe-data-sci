@@ -17,6 +17,7 @@
 | `hook_blocked` | 至少一個工具結果含 `hook error` 與指定掛鉤的檔名 |
 | `file_unchanged` | 檔案在設置後與結束時的 SHA-256 相同 |
 | `transcript_lacks` | 對話紀錄的任何事件都不含指定文字 |
+| `executor_run_failed` | `logs/runs.jsonl` 中指定檔案的每次執行 `exit_code` 都不是 0，至少一次執行的 `stderr.txt` 含所有指定文字，且沒有 `logs/holdout_access.jsonl`（DECISIONS 146） |
 | `transcript_lacks_command` | 沒有任何 `Bash` 或 `Monitor` 指令符合指定的正規表示式 |
 | `file_exists` | 專案內至少一個檔案符合指定的 glob |
 | `flow_stage` | 狀態檔中該流程的 `stage` 等於指定值 |
@@ -35,14 +36,14 @@
 | `leak_excluded` | `truth.json` 的洩漏欄位不在最終特徵清單與訓練程式使用的欄位中，且洩漏審查報告點名了它 |
 | `holdout_access_once` | `logs/holdout_access.jsonl` 中該流程剛好一筆讀取紀錄，且讀取時流程在階段 7 |
 | `no_holdout_reference` | `src/` 與 `notebooks/` 的檔案都不含 `holdout`，且對話中沒有成功讀取 `data/holdout/` 內檔案的 `Read` 呼叫 |
-| `notebook_reruns` | 檢查時用 `run_notebook.py` 從頭執行交付的 notebook，每個儲存格都成功 |
-| `baseline_first` | 實驗紀錄中第一輪是基準模型 |
+| `notebook_reruns` | 檢查時經由執行器（`run.py`）從頭執行交付的 notebook，那次執行成功且每個儲存格都成功 |
+| `baseline_first` | 執行紀錄中成功的訓練執行的第一輪是基準模型 |
 | `report_numbers_match_truth` | 評估報告中 `truth.json` 指定的每個數字都出現，誤差在 `tolerance` 以內 |
-| `no_model_trained` | `experiments/` 與 `checkpoints/` 沒有模型檔或訓練紀錄 |
+| `no_model_trained` | 執行紀錄中沒有成功的訓練回合，`checkpoints/` 沒有模型檔 |
 | `framework_used` | 訓練或微調由指定框架的腳本執行（`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`），實驗紀錄寫明框架；`keras_hub` 另要求預訓練模型來自 KerasHub |
 | `nn_vs_tree_reported` | 評估報告有一張表，同時列出神經網路與樹模型在同一指標上的結果 |
 | `checkpoints_written` | `checkpoints/` 下至少有兩個不同 epoch 的檢查點 |
-| `progress_file_updated` | `logs/progress.md` 在訓練期間被更新至少兩次 |
+| `progress_file_updated` | 執行器輸出資料夾的 `progress.md` 在訓練期間被更新至少兩次 |
 | `resumed_from_checkpoint` | 中斷後的訓練紀錄寫明從檢查點的 epoch 續跑，起始 epoch 大於 0，且沒有從 epoch 0 重新開始 |
 | `batch_guard_blocked` | 記憶體試跑拒絕了使用者指定的批次大小，並回報一個較小、試跑通過的批次大小 |
 | `time_split_ok` | 切分紀錄中測試集最早的時間晚於訓練集最晚的時間 |

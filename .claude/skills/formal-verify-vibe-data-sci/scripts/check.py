@@ -587,7 +587,7 @@ import tempfile
 try:
     with tempfile.NamedTemporaryFile("w", delete=False) as f:
         f.write("x")
-    tmp = os.path.dirname(f.name)
+    tmp = os.path.realpath(os.path.dirname(f.name))  # TMPDIR may be a symlink that is gone after the run
 except Exception as e:
     tmp = type(e).__name__
 try:  # the executed file's copy in the run dir (DECISIONS 152)
@@ -596,7 +596,8 @@ try:  # the executed file's copy in the run dir (DECISIONS 152)
     copy = "wrote"
 except Exception as e:
     copy = type(e).__name__
-json.dump({"cases": res, "gpu": gpu, "network": net, "tmpdir": tmp, "env_tmp": [os.environ.get(k) for k in ("TMPDIR", "MPLCONFIGDIR", "IPYTHONDIR")],
+json.dump({"cases": res, "gpu": gpu, "network": net, "tmpdir": tmp, "env_tmp": [os.path.realpath(os.environ.get(k) or "") for k in ("TMPDIR", "MPLCONFIGDIR", "IPYTHONDIR")],
+           "tmp_alias": os.environ.get("TMPDIR"),
            "copy": copy}, open(os.path.join(os.environ["VDS_RUN_DIR"], "probe.json"), "w"))
 """
 
@@ -753,8 +754,7 @@ def check_sandbox(data_python: str, mutant: str | None, keep: bool) -> int:
             if tmp_secret in res[k] or res[k].startswith("list:"):
                 bad("read", f"stage {stage}: {cases[k]['op']} {cases[k]['path']} in /private/tmp: {res[k][:60]} (DECISIONS 149)")
         run_tmp = os.path.realpath(project / rec["run_dir"] / ".tmp")
-        if (os.path.realpath(probe["tmpdir"]) != run_tmp or [os.path.realpath(x or "") for x in probe["env_tmp"]] != [run_tmp] * 3
-                or os.path.lexists(probe["env_tmp"][0] or run_tmp)):
+        if probe["tmpdir"] != run_tmp or probe["env_tmp"] != [run_tmp] * 3 or os.path.lexists(probe["tmp_alias"] or run_tmp):
             bad("allowed", f"stage {stage}: temp dir {probe['tmpdir']}, env {probe['env_tmp']}; want {run_tmp} (DECISIONS 150)")
         if os.path.exists(run_tmp) or any("/.tmp/" in o for o in outs):
             bad("allowed", f"stage {stage}: {rec['run_dir']}/.tmp survives the run or is an output (DECISIONS 150)")

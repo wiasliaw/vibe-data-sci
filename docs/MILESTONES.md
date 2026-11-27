@@ -187,7 +187,7 @@
 ---
 
 
-## [ ] M9 執行器
+## [x] M9 執行器
 
 依 DECISIONS 136 到 138。
 
@@ -202,7 +202,7 @@
 
 **驗收**：全部評測任務（含新任務）在同一個程式版本上第一次或第二次嘗試通過，不穩定不算通過；沒有任何結果不是來自 `logs/runs.jsonl` 中成功的執行；`hook_suite.py`、形式驗證與全部突變都通過；`docs/MANIFEST.md` 全部勾選。
 
-完成紀錄：
+完成紀錄：2026-11-27。`run_evals.py` 在外掛程式版本 `023bb13` 上執行全部 22 個任務（含新任務 `m9-executor-holdout`），分四批以符合等待上限：`~/.cache/vibe-data-sci/eval-runs/m9-final-a`（M1、M2、M9、M3、M4，19:30 到 20:32）、`m9-final-b`（M5，到 21:36）、`m9-final-c`（M6，到 23:20）、`m9-final-d`（M7，到 23:32）。22 個任務都第一次通過，不穩定 0、失敗 0。評測模型 `claude-opus-5-5`（子代理 `claude-sonnet-5-5`）。代為決定的確認（`delegated`）1 次：`m4-process-failure` 的 `a1` 階段 0。非預期停下 3 次：`m4-process-failure`、`m5-nn-tf`、`m6-image-tf` 各 1 次。結果來源：以狀態目錄的稽核腳本檢查 4 批的 19 條流程，每一輪的特徵檔、最佳檢查點與交付的 notebook 都對得上一筆成功、輸出未改的執行紀錄，問題 0；沒有舊格式的結果檔（`logs/progress.md`、`rounds.jsonl` 等）。同一版本上 `hook_suite.py` 失敗 0，形式驗證 `check.py all`（alias、gate、once、sandbox、exec）結束碼 0，11 個突變結束碼都是 1。開發期間修正的問題：`m1-guards-live` 因兩支掛鉤同時阻擋只顯示一則訊息而失敗（第 147 項）；`m4-analysis` 因沙盒不能寫 `data/interim/`、smoke test 找不到開發集而失敗（第 148 項）。決策見第 139 到 148 項。MANIFEST 全部勾選。
 
 ---
 

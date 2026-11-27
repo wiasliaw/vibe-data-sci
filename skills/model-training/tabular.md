@@ -3,7 +3,7 @@
 ## 每一輪
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train.py --flow <流程> --round <N> --model <模型> [--params '<JSON>'] --change "<這輪改了什麼>"
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train.py --round <N> --model <模型> [--params '<JSON>'] --change "<這輪改了什麼>"
 ```
 
 | `--model` | 分類 | 迴歸 | 說明 |
@@ -16,7 +16,7 @@
 
 - 交叉驗證：分類用分層 K 折，迴歸用 K 折；切分是依群組時用 `GroupKFold`（特徵的列數必須等於開發集的列數）。`--folds` 預設 5。
 - 常見的單一改變：`hgb` 的 `{"learning_rate": 0.05, "max_iter": 400}`、`{"max_leaf_nodes": 63}`、`{"l2_regularization": 1.0}`；加或移除一組特徵（回到階段 5）；類別不平衡時 `{"class_weight": "balanced"}`。
-- 執行時間超過幾分鐘時，用背景 Bash 執行，讀 `logs/progress.md`。
+- 執行時間超過幾分鐘時，用背景 Bash 執行，讀該次執行輸出資料夾的 `progress.md`。
 
 ## GPU
 

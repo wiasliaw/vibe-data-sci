@@ -12,7 +12,7 @@ tools: Bash, Read, Grep, Glob, Write
 - `logs/holdout_access.jsonl`：這個流程的測試集使用紀錄。
 - `reports/<流程>/test_metrics.json`：`evaluate_holdout.py` 的輸出，含 `diagnostics`。
 - `reports/<流程>/eval_report.md`：要審查的報告。
-- `experiments/<流程>/rounds.jsonl`、`status.json`、`split.json`。
+- `experiments/<流程>/split.json`；回合與狀態用 `<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> --show` 列出（只含成功的執行，DECISIONS 142），細節在 `experiments/<流程>/runs/<run_id>/round.json`。
 - `reports/<流程>/leakage_review.md`、`src/`。
 
 不得讀 `data/holdout/`。

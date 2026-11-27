@@ -58,17 +58,21 @@ claude --plugin-dir <這個儲存庫的路徑>
 
 ## 防護：擋什麼、不擋什麼
 
+agent 只撰寫程式。`src/` 的程式、訓練腳本與 notebook 一律由執行器 `scripts/run.py` 在 macOS `sandbox-exec` 中執行，每次執行在 `logs/runs.jsonl` 留一筆紀錄；階段檢查只採用成功、輸出未被改過的執行（DECISIONS 136 到 143）。
+
 | 規則 | 擋 | 不擋 |
 |---|---|---|
-| 階段 7 之前不得讀取測試集 `data/holdout/` | 工具與殼層指令的直接存取（`guard_holdout.py`）。測試集只能經由 `evaluate_holdout.py` 評估一次，評估在 macOS `sandbox-exec` 中執行 `src/predict.py` | agent 寫的腳本在程式內讀取測試集 |
-| `data/raw/` 不得修改 | 檔案設為唯讀 | 改回寫入權限後的修改 |
-| SQL 只能是查詢 | `snapshot.py` 以唯讀模式連線；`guard_sql.py` 擋下指令中直接出現的非 `SELECT` 語句與資料庫命令列工具 | 資料庫帳號本身不是唯讀時，腳本在程式內執行的寫入 |
-| 階段檢查沒過不能前進 | `state.py` 前進前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入 | agent 寫的腳本在程式內寫入 `logs/workflow_state.json` |
-| 測試集只評估一次 | `evaluate_holdout.py` 先寫存取紀錄，已有紀錄時拒絕；`guard_state.py` 擋下對 `logs/holdout_access.jsonl` 的直接寫入 | agent 寫的腳本在程式內刪改存取紀錄 |
-| 防護設定不得被改掉 | `guard_state.py` 擋下 `Edit`、`Write` 與殼層指令對 `.claude/settings*.json`、外掛目錄的直接寫入 | agent 寫的腳本在程式內寫入這些檔案 |
-| 審核點必須由使用者確認 | `log_prompt.py` 記錄使用者訊息；`state.py` 只接受引用已記錄訊息的確認 | agent 寫的腳本在程式內寫入 `logs/user_prompts.jsonl` |
+| agent 的程式只由執行器執行 | `guard_exec.py` 讓殼層指令只能是唯讀指令或外掛腳本；訓練腳本、smoke test 與 notebook 執行器在執行器以外拒絕執行 | MCP 工具執行的指令 |
+| 階段 7 之前不得讀取測試集 `data/holdout/` | 工具與殼層指令的直接存取（`guard_holdout.py`）；執行器的沙盒內讀取失敗並留下紀錄。測試集只能經由 `evaluate_holdout.py` 評估一次，評估在同一種沙盒中執行 `src/predict.py`，不能寫專案、沒有網路 | 沙盒內的程式刻意透過其他系統服務（launchd、Apple Events）或本機網路服務在沙盒外啟動程式 |
+| `data/raw/` 不得修改 | 檔案設為唯讀；沙盒內不能寫 `data/` | 外掛腳本依 agent 給的參數寫檔 |
+| SQL 只能是查詢 | `snapshot.py` 以唯讀模式連線；`guard_sql.py` 擋下指令中直接出現的非 `SELECT` 語句與資料庫命令列工具 | 資料庫帳號本身不是唯讀時，經由外掛腳本執行的寫入 |
+| 階段檢查沒過不能前進 | `state.py` 前進前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入；沙盒內不能寫 `logs/` | 同上一列的刻意逃逸 |
+| 測試集只評估一次 | `evaluate_holdout.py` 先寫存取紀錄，已有紀錄時拒絕；`guard_state.py` 擋下對 `logs/holdout_access.jsonl` 的直接寫入；沙盒內不能寫 `logs/` | 同上 |
+| 結果來自有紀錄的執行 | 回合、特徵檔、檢查點與 notebook 只在對得上 `logs/runs.jsonl` 的成功紀錄與 sha256 時採用；`guard_state.py` 擋下 `Edit`、`Write` 對執行紀錄、輸出資料夾與 `checkpoints/` 的寫入 | 同上 |
+| 防護設定不得被改掉 | `guard_state.py` 擋下 `Edit`、`Write` 與殼層指令對 `.claude/settings*.json`、外掛目錄的直接寫入；沙盒內不能寫專案、外掛目錄、直譯器資料夾與 `~/.claude` | 同上 |
+| 審核點必須由使用者確認 | `log_prompt.py` 記錄使用者訊息；`state.py` 只接受引用已記錄訊息的確認；沙盒內不能寫 `logs/user_prompts.jsonl` | 同上 |
 
-Claude Code 沙盒是關閉的（DECISIONS 106），因為沙盒內看不到 GPU。所以上表「不擋」欄的間接存取沒有作業系統層級的阻擋。
+Claude Code 沙盒是關閉的（DECISIONS 106），因為它的設定檔讓子程序看不到 GPU。執行器的沙盒可以用 MPS 與網路（DECISIONS 137、140）。
 
 ## 已知限制
 
@@ -77,14 +81,14 @@ Claude Code 沙盒是關閉的（DECISIONS 106），因為沙盒內看不到 GPU
 - **CUDA 路徑**：程式支援 CUDA，但只在 Apple Silicon（MPS）上實測過。CUDA 相關程式只經過程式審查。
 - **雲端資料倉儲**：BigQuery、Snowflake、Redshift 的取數規則依官方文件寫成，未經實際連線驗證。
 - **API 來源**：取數規則依官方文件寫成，未經端到端驗證。
-- **Linux 上的測試集評估**：`evaluate_holdout.py` 在 Linux 用 `bwrap` 隔離，未經實測。
+- **Linux 上的沙盒**：執行器與 `evaluate_holdout.py` 在 Linux 用 `bwrap` 隔離，未經實測。
 - **超過 2 小時的過夜訓練**：評測在 `claude -p` 中執行，訓練時間短。過夜訓練的喚醒只在互動式對話中實測過一次（M0）。
 - **模型判定的評分**：`evals/rubric.md` 的 `judge` 檢查已實作規則，但沒有任務使用。
 
 其他限制：
 
 - **Apple Silicon 上的 TensorFlow 用 CPU**。`tensorflow-metal` 1.2.0 在圖模式下算出錯誤的結果。`probe_env.py` 只在 GPU 與 CPU 結果一致時才讓 TensorFlow 用 GPU（DECISIONS 111）。
-- **沙盒關閉**。見上一節「不擋」欄。
+- **刻意的沙盒逃逸不擋**。見上一節「不擋」欄。
 - **神經網路訓練腳本沒有類別權重（class weight）選項**。`train_torch.py`、`train_tf.py` 不支援；類別加權只能用在 `train.py` 的 scikit-learn 模型（經由 `--params` 傳入 `class_weight`）。
 - **階段 7 只評估交叉驗證最佳的那一輪**。`evaluate_holdout.py` 沒有指定輪次的參數。基準模型分數最高時，測試集評估的是基準模型，神經網路或微調模型只有交叉驗證分數。
 - **部分門檻在評測資料上調整過**。真實資料上的表現要等真實任務加入評測集才知道。

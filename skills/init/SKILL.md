@@ -37,7 +37,7 @@ description: Set up a vibe-data-sci analysis project in the current folder. Dete
 
 5. **回報**：用一頁摘要說明偵測到的 GPU 與記憶體、兩個框架各自的後端、專案直譯器、資料記憶體預算、建立了哪些資料夾，以及防護做了什麼、沒做什麼：
 
-   - Claude Code 沙盒是關閉的（DECISIONS 106），理由是沙盒內看不到 GPU。
+   - Claude Code 沙盒是關閉的（DECISIONS 106），理由是它的設定檔讓子程序看不到 GPU。agent 寫的程式改由執行器 `scripts/run.py` 在自己的沙盒中執行，那個沙盒可以用 GPU（DECISIONS 136）。
    - 掛鉤擋下工具與指令對 `data/holdout/`、狀態檔、兩份紀錄檔、`.claude/settings*.json` 的直接存取。
    - 測試集只能經由 `evaluate_holdout.py` 評估一次。
    - 不擋：腳本在程式內讀取的路徑，掛鉤看不到。不要說這些機制無法繞過。

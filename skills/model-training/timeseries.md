@@ -22,9 +22,9 @@
 ## 階段 6：回測與簡單基準
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/backtest.py --flow <流程> --round 1 --model seasonal_naive --season <季節長度> --horizon <預測範圍> --change "季節性基準"
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/backtest.py --flow <流程> --round 2 --model naive --horizon <預測範圍> --change "上期值基準"
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/backtest.py --flow <流程> --round 3 --model hgb --horizon <預測範圍> --features data/interim/<流程>/features/train.parquet --change "..."
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/backtest.py --round 1 --model seasonal_naive --season <季節長度> --horizon <預測範圍> --change "季節性基準"
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/backtest.py --round 2 --model naive --horizon <預測範圍> --change "上期值基準"
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/backtest.py --round 3 --model hgb --horizon <預測範圍> --change "..."
 ```
 
 - 第 1 輪必須是 `naive` 或 `seasonal_naive`；兩個都要跑，報告必須同時列出兩者與模型的結果（SPEC 8）。理由：時間序列的模型常常贏不了「和去年同期一樣」。

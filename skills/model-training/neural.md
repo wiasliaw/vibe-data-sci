@@ -3,8 +3,8 @@
 表格資料上的多層感知器。兩個框架的介面、設定檔、檢查點與紀錄格式相同：
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train_torch.py --flow <流程> --round <N> --config experiments/<流程>/nn_round_<N>.yaml --change "<改了什麼>"
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train_tf.py    --flow <流程> --round <N> --config experiments/<流程>/nn_round_<N>.yaml --change "<改了什麼>"
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train_torch.py --round <N> --config experiments/<流程>/nn_round_<N>.yaml --change "<改了什麼>"
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train_tf.py   --round <N> --config experiments/<流程>/nn_round_<N>.yaml --change "<改了什麼>"
 ```
 
 設定檔從 `${CLAUDE_PLUGIN_ROOT}/templates/nn_config.yaml` 複製，每輪只改一個值。
@@ -17,7 +17,7 @@
 
 ## 開跑前
 
-1. smoke test 通過（`smoke_test.py`）。
+1. smoke test 通過（經由執行器的 `smoke_test.py`）。
 2. 記憶體試跑：
 
    ```sh
@@ -38,8 +38,8 @@
 
 - 每個 epoch 存一次檢查點（`checkpoints/<流程>/round_<N>/fold_<k>/`），保留最近兩個 epoch 與最佳的一個。
 - 中斷後（程序被終止、對話意外結束、記憶體錯誤）用**完全相同**的指令重跑：已完成的折跳過，未完成的折從最後一個 epoch 接續。設定不同時腳本會拒絕，理由是續跑的結果必須來自同一個設定。實驗紀錄的 `resumed` 欄記錄從哪個 epoch 接續。
-- `logs/progress.md` 每個 epoch 一行，含 GPU 使用量（`gpu_monitor.py`）。
-- 訓練超過幾分鐘就用背景 Bash 執行，期間用 `/loop` 定期讀 `logs/progress.md`。
+- 該次執行輸出資料夾的 `progress.md` 每個 epoch 一行，含 GPU 使用量（`gpu_monitor.py`）。
+- 訓練超過幾分鐘就用背景 Bash 執行，期間用 `/loop` 定期讀那個 `progress.md`。
 
 ## `src/predict.py` 的寫法
 
@@ -51,4 +51,4 @@ sys.path.insert(0, "${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts")
 m = joblib.load(args.model)
 ```
 
-預測時在 CPU 上執行，因為 `evaluate_holdout.py` 執行 `src/predict.py` 用的作業系統沙盒看不到 GPU。
+預測固定在 CPU 上執行，所以評估結果不依賴 GPU 後端（TensorFlow 的原因見 DECISIONS 111）。

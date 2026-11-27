@@ -10,7 +10,7 @@ description: Profile a tabular dataset and write the profile report with its sus
 ## 步驟
 
 1. 資料必須先成為快照（data-access 技能）。只讀 `data/raw/` 的快照，不讀 `data/holdout/`。
-2. 把工作交給子代理 `data-profiler`，告訴它快照路徑、目標欄位（若有）、使用者描述的資料背景。理由：概況輸出很長，子代理把細節寫進檔案，主對話只拿摘要（SPEC 7.3）。
+2. 把工作交給子代理 `data-profiler`，告訴它流程編號（若有）、快照路徑、目標欄位（若有）、使用者描述的資料背景。理由：概況輸出很長，子代理把細節寫進檔案，主對話只拿摘要（SPEC 7.3）。
 3. 子代理會執行：
 
    ```sh

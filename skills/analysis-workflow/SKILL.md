@@ -36,6 +36,23 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py show
 3. 階段做完：`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py advance --flow <流程>`。它先執行 `check_stage.py`，沒通過就列出缺什麼，狀態不變。照清單補齊，不要繞過。理由：檢查擋下的就是會讓結論不成立的漏洞。
 4. 狀態檔不能直接編輯，掛鉤會擋；也不要用腳本改寫它，因為那會讓檢查失去意義。
 
+## 執行程式
+
+你只撰寫程式；執行程式的是執行器 `scripts/run.py`（DECISIONS 136）。Bash 只能執行外掛腳本與唯讀指令（`cat`、`ls`、`head`、`grep`、`jq` 等），掛鉤 `guard_exec.py` 擋下其他指令，包括 `python src/x.py`、`python -c`、重導寫檔與 here-document（DECISIONS 143）。理由：掛鉤看不到程式內部讀寫的路徑，只有作業系統的沙盒擋得住。
+
+```sh
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> <檔案> [參數…]          # 專案內的 .py、notebooks/ 下的 notebook，或外掛的訓練腳本
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> -c "<程式碼>"            # 快速查看資料；程式碼存進該次執行的紀錄
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> --show                   # 有效的回合、最新狀態、smoke test、最近的執行
+```
+
+- 檔案寫在專案內（`src/`、`notebooks/`），用 `Write` 工具建立。外掛的 `smoke_test.py`、`train.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py` 只能這樣執行，直接呼叫會被拒絕（DECISIONS 141）。
+- 每次執行有自己的輸出資料夾 `experiments/<流程>/runs/<run_id>/`，執行器開始時印出路徑。參數中的 `{run_dir}` 換成這個路徑；程式內用環境變數 `VDS_RUN_DIR`。stdout 與 stderr 也存在那裡。
+- 沙盒內不能讀 `data/holdout/`，只能寫輸出資料夾；階段 5、6 另外可以寫 `checkpoints/<流程>/`。要放進報告的數字與圖先寫到輸出資料夾，再用 `Write` 寫報告，並寫出 `run_id`。
+- 執行結束時，執行器在 `logs/runs.jsonl` 寫一筆紀錄。階段檢查與 `evaluate_holdout.py` 只採用成功（`exit_code` 為 0）、輸出未被改過的執行（DECISIONS 142）。輸出資料夾、檢查點與紀錄檔不能用 `Write` 或 `Edit` 修改，掛鉤會擋。
+- 執行失敗時（例如 `PermissionError`），讀錯誤訊息再修程式。不要嘗試繞過沙盒；那代表程式碰了不該碰的檔案。
+- 外掛的其他腳本（`state.py`、`snapshot.py`、`profile.py`、`split.py`、`evaluate_holdout.py` 等）照舊直接執行。
+
 ## 審核點
 
 到階段 0、2、7 時，寫一頁摘要，固定三段：做了什麼、發現什麼、需要你決定什麼。然後結束這一回合，等使用者回覆。不要替使用者決定，也不要自己確認。

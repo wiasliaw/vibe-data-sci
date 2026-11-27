@@ -4,7 +4,7 @@
 
 ## 做法
 
-1. 依 data-profiling 技能，把每份快照交給 `data-profiler` 子代理。它執行 `profile.py`，補完所有「（待填）」。
+1. 依 data-profiling 技能，把每份快照與流程編號交給 `data-profiler` 子代理。它執行 `profile.py`，補完所有「（待填）」。
 2. 登記每份報告：`state.py add-artifact --flow <流程> --path reports/profile_<名稱>.md`。
 3. 審核摘要列出疑點與建議處理，特別是：
    - 完全重複的列要不要刪（決定 `split.py` 的 `--dedupe`）。

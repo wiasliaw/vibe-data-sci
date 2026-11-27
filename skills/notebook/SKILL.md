@@ -12,14 +12,15 @@ description: Write and run Jupyter notebooks for a vibe-data-sci project - edit 
 - 第一個儲存格放匯入與種子；資料路徑用相對於專案根目錄的路徑。
 - 不得出現 `holdout`，也不得讀 `data/holdout/`。測試集結果讀 `reports/<流程>/test_metrics.json`。理由：notebook 重跑時不能再次使用測試集。
 - 長時間的訓練不要放在 notebook，載入 `checkpoints/` 的模型即可。
+- notebook 執行時只能寫該次執行的輸出資料夾（`os.environ["VDS_RUN_DIR"]`）與暫存資料夾；階段 7、8 不能寫 `checkpoints/`。要重跑管線時，把 `--state-dir` 與輸出指到暫存資料夾。
 
 ## 執行
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/notebook/scripts/run_notebook.py notebooks/<名稱>.py
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> notebooks/<名稱>.py
 ```
 
-它把 `.py` 轉成 `.ipynb`，在全新的直譯器中從第一個儲存格依序執行，保存輸出，並寫 `logs/notebook_<名稱>.json`。失敗時回報第幾個儲存格、前幾行、錯誤名稱與訊息。修改 `.py` 後再執行，直到成功。
+執行器在它的沙盒中用 `run_notebook.py` 把 `.py` 轉成 `.ipynb`，在全新的直譯器中從第一個儲存格依序執行，保存輸出，並在該次執行的輸出資料夾寫 `notebook.json`（DECISIONS 141、142）。`run_notebook.py` 不能直接執行。失敗時回報第幾個儲存格、前幾行、錯誤名稱與訊息。修改 `.py` 後再執行，直到成功。
 
 執行引擎是 IPython 的 `InteractiveShell`，不是 Jupyter 核心。理由：Claude Code 沙盒開啟時禁止核心需要的本機埠與 Unix socket（DECISIONS 89、108）。magic 指令、`display()`、表格與 matplotlib 圖都可以用；需要 Jupyter 核心才有的功能（互動元件）不支援。
 

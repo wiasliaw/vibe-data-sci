@@ -20,8 +20,8 @@
 ## 微調
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/finetune_torch.py --flow <流程> --round <N> --config experiments/<流程>/ft_round_<N>.yaml --change "..."
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/finetune_tf.py    --flow <流程> --round <N> --config experiments/<流程>/ft_round_<N>.yaml --change "..."
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/finetune_torch.py --round <N> --config experiments/<流程>/ft_round_<N>.yaml --change "..."
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/finetune_tf.py   --round <N> --config experiments/<流程>/ft_round_<N>.yaml --change "..."
 ```
 
 - 設定從 `templates/finetune_config.yaml` 複製，`modality: image`。

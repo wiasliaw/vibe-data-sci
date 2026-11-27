@@ -8,9 +8,9 @@ tools: Bash, Read, Grep, Glob
 
 ## 做法
 
-1. 讀主對話給的錯誤輸出、`logs/progress.md`、相關的 `logs/smoke_*.json`、`logs/notebook_*.json`、`experiments/<流程>/rounds.jsonl`。
-2. 找出第一個出錯的地方，而不是最後一個症狀。重現時用專案直譯器（`project_profile.md` 的 `"executable"`）跑最小的指令。
-3. 常見原因：管線介面不符（參數名稱、輸出欄位、非數值特徵）；記憶體不足（批次太大、資料太大）；GPU 後端不可用（讀 `project_profile.md` 的後端）；套件版本；路徑。
+1. 讀主對話給的錯誤輸出、失敗的那次執行的輸出資料夾（`experiments/<流程>/runs/<run_id>/` 的 `stderr.txt`、`progress.md`、`smoke.json`、`notebook.json`）與 `logs/runs.jsonl` 的紀錄；`<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> --show` 列出有效的回合與最近的執行。
+2. 找出第一個出錯的地方，而不是最後一個症狀。重現時經由執行器跑最小的程式：`<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> -c "<程式碼>"`（`<py>` 是 `project_profile.md` 的 `"executable"`）。Bash 不能直接執行程式（DECISIONS 143）。
+3. 常見原因：管線介面不符（參數名稱、輸出欄位、非數值特徵）；記憶體不足（批次太大、資料太大）；GPU 後端不可用（讀 `project_profile.md` 的後端）；套件版本；路徑；程式在沙盒內讀寫了不允許的位置（`PermissionError`：讀 `data/holdout/`，或寫輸出資料夾與 `checkpoints/<流程>/` 以外的地方）。最後一種的修正是改程式的路徑，不是繞過沙盒。
 
 ## 限制
 

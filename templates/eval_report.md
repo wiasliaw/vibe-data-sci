@@ -1,6 +1,6 @@
 # 評估報告
 
-階段 7 的產出。測試集的數字只能來自 `evaluate_holdout.py` 的輸出（`logs/holdout_access.jsonl`），不得自行計算。
+階段 7 的產出。測試集的數字只能來自 `evaluate_holdout.py` 的輸出（`logs/holdout_access.jsonl`），不得自行計算。交叉驗證與開發集的數字引用產生它的 `run_id`（`run.py --flow <流程> --show` 列出），只用成功的執行（DECISIONS 142）。
 
 ## 結論
 

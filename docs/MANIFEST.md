@@ -25,6 +25,7 @@
 | [x] | `scripts/state.py` | 讀寫狀態檔 | 支援多條流程；更新前呼叫 `check_stage.py`，沒過則拒絕；確認紀錄沒有引用已記錄的 `prompt_id` 則拒絕；只用標準函式庫 |
 | [x] | `scripts/check_stage.py` | 驗證各階段的離開條件 | M1 完成檢查框架與規則登錄表；各階段的規則在建立該階段的里程碑加入，M7 結束時涵蓋階段 0 到 8 與 B1 到 B3；失敗時指出缺什麼；只用標準函式庫 |
 | [x] | `scripts/evaluate_holdout.py` | 測試集的唯一讀取入口 | 每次讀取寫入存取紀錄；同一流程第二次呼叫一律拒絕；階段 7 之前呼叫一律拒絕；不執行 agent 傳入的任意程式碼 |
+| [ ] | `scripts/run.py` | 執行器（DECISIONS 136）：在作業系統沙盒中執行 agent 寫的 notebook 與 Python 腳本 | 沙盒內不能讀 `data/holdout/`、不能寫 `logs/`、狀態檔與設定檔，可以用 GPU 與網路；每次執行在沙盒外寫一筆 `logs/runs.jsonl`；Bash 無法繞過它執行 agent 的程式碼 |
 
 ## 子代理
 

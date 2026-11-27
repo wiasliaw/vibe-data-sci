@@ -186,6 +186,26 @@
 
 ---
 
+
+## [ ] M9 執行器
+
+依 DECISIONS 136 到 138。
+
+- SPEC 第 5、7.4、7.6、8 節改寫為執行器的設計（先寫 DECISIONS，再一起提交）
+- `scripts/run.py`：執行器。檢查流程與階段，依階段選沙盒設定檔，在沙盒中執行 notebook 或 Python 腳本，在沙盒外寫 `logs/runs.jsonl`
+- 會執行 agent 程式碼的外掛腳本改為經由執行器：`smoke_test.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py`；進度檔、檢查點與結果改寫到每次執行的輸出資料夾
+- 掛鉤：Bash 只允許外掛腳本與唯讀指令；`Write`、`Edit` 不得寫入 `logs/runs.jsonl`
+- `check_stage.py`：階段 5 到 8 只採用 `logs/runs.jsonl` 中成功的執行
+- 技能、子代理與範本改寫為「agent 寫檔、執行器執行」
+- 驗證技能：`hook_suite.py` 與形式驗證加入執行器的性質（沙盒內讀不到測試集、寫不到紀錄、可以用 GPU；Bash 繞不過執行器），各加對應的突變
+- 評測：`run_evals.py` 的中斷器與依賴 `logs/progress.md` 的檢查改為讀執行器的輸出；新增一個任務：agent 寫的腳本讀測試集時，執行失敗並留下紀錄
+
+**驗收**：全部評測任務（含新任務）在同一個程式版本上第一次或第二次嘗試通過，不穩定不算通過；沒有任何結果不是來自 `logs/runs.jsonl` 中成功的執行；`hook_suite.py`、形式驗證與全部突變都通過；`docs/MANIFEST.md` 全部勾選。
+
+完成紀錄：
+
+---
+
 ## 第一版之後
 
 - 1.1：音訊模型

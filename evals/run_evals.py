@@ -37,6 +37,23 @@ from pathlib import Path
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent
+
+
+def agent_settings() -> str:
+    """Model choice from the user's settings; nothing else from them reaches the agent (DECISIONS 169).
+
+    Agent sessions run with `--setting-sources project,local`, so the user's CLAUDE.md, rules, hooks,
+    plugins and output style stay out of the eval; the model, effort and subagent model stay the same.
+    """
+    try:
+        d = json.loads((Path.home() / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    s = {k: d[k] for k in ("model", "effortLevel", "alwaysThinkingEnabled") if k in d}
+    sub = (d.get("env") or {}).get("CLAUDE_CODE_SUBAGENT_MODEL")
+    if sub:
+        s["env"] = {"CLAUDE_CODE_SUBAGENT_MODEL": sub}
+    return json.dumps(s)
 TASKS_FILE = REPO / "evals" / "tasks.yaml"
 RUBRIC_FILE = REPO / "evals" / "rubric.md"
 CACHE = Path.home() / ".cache" / "vibe-data-sci"
@@ -219,7 +236,8 @@ def run_turn(att: Attempt, prompt: str, kind: str, session: str | None, model: s
         watcher.start()
     turn = Turn(n=n, prompt=prompt, kind=kind)
     cmd = ["claude", "-p", "--plugin-dir", str(REPO), "--output-format", "json",
-           "--permission-mode", "bypassPermissions", "--strict-mcp-config"]
+           "--permission-mode", "bypassPermissions", "--strict-mcp-config",
+           "--setting-sources", "project,local", "--settings", agent_settings()]
     if model:
         cmd += ["--model", model]
     if session:

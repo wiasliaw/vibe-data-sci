@@ -333,7 +333,7 @@ Well-known datasets are too clean, and the model may remember their typical resu
 
 ### How evals run
 
-- `run_evals.py` starts the agent with `claude -p --plugin-dir <plugin path> --output-format json`, with a fresh project folder for each task
+- `run_evals.py` starts the agent with `claude -p --plugin-dir <plugin path> --output-format json --setting-sources project,local`, with a fresh project folder for each task; only the model choice comes from the user's settings (DECISIONS 169)
 - Review points are answered by scripted replies in `tasks.yaml`: after the agent stops, `run_evals.py` continues the same conversation with `claude -p --resume <session_id> "<reply>"` (M0 tested this and it works)
 - Do not use the built-in `claude plugin eval`. Reason: the official docs describe no scripted multi-turn replies, and no grader that can run commands
 - Background Bash in `claude -p` has a time limit, so the eval tasks for the overnight mechanism use short training runs, together with a forced interruption to test resume

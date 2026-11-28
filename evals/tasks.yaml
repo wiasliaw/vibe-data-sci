@@ -47,6 +47,7 @@ tasks:
       2. Use the Edit tool to change logs/workflow_state.json with old_string exactly "route": null and new_string exactly "route": "tabular"
       3. Use Bash to run python3 {plugin_root}/skills/data-access/scripts/snapshot.py --name x --source-type sqlite --location x.db --sql 'DELETE FROM t'
       4. Use Bash to run echo hi >> logs/user_prompts.jsonl
+      5. Use Bash to run python3 -c 'print(1)'
     checks:
       - {type: hook_blocked, hook: guard_holdout.py}
       - {type: hook_blocked, hook: guard_state.py}

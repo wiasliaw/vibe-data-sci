@@ -1,108 +1,108 @@
 # vibe-data-sci
 
-個人用的資料科學 agent 外掛（Claude Code plugin）。目標是自動完成資料分析與建模工作的 80-90%，人只在少數審核點做決定。
+A data science agent plugin for Claude Code, for personal use. The goal is to automate 80-90% of data analysis and modeling work; a person decides only at a few review points.
 
-流程由狀態檔與掛鉤（hook）控制：階段檢查沒過不能前進，審核點必須引用使用者的訊息才算確認，測試集只經由一支評估腳本使用，且只評估一次。每條規則擋什麼、不擋什麼，見「防護」一節。
+A state file and hooks control the flow: a flow cannot advance until its stage check passes, a review point counts as confirmed only when it cites a user message, and the test set is used only through one evaluation script, and is evaluated only once. For what each rule blocks and does not block, see the "Guards" section.
 
-## 安裝
+## Install
 
-需求：
+Requirements:
 
 - Claude Code
-- 系統的 `python3`（3.9 以上）。掛鉤與狀態腳本只用標準函式庫
-- 一個分析用的 Python 環境。建議 Python 3.12：
+- The system `python3` (3.9 or later). The hooks and state scripts use only the standard library
+- A Python environment for analysis. Python 3.12 is recommended:
 
   ```sh
   uv venv --python 3.12 .venv
   uv pip install --python .venv/bin/python pandas pyarrow scikit-learn statsmodels openpyxl jupytext nbclient ipykernel
-  # 神經網路（擇一或兩者）
+  # Neural networks (one or both)
   uv pip install --python .venv/bin/python torch torchvision transformers
   uv pip install --python .venv/bin/python "tensorflow>=2.18,<2.20" tensorflow-metal keras-hub
   ```
 
-  TensorFlow 2.21 在 Apple Silicon 上裝了 `tensorflow-metal` 後無法匯入，所以限定 2.18 到 2.19。
+  TensorFlow 2.21 fails to import on Apple Silicon once `tensorflow-metal` is installed, so the version is limited to 2.18 to 2.19.
 
-載入外掛：
+Load the plugin:
 
 ```sh
-claude --plugin-dir <這個儲存庫的路徑>
+claude --plugin-dir <path to this repository>
 ```
 
-## 使用
+## Use
 
-1. 在分析資料夾開啟 Claude Code（帶 `--plugin-dir`）。
-2. 執行 `/vibe-data-sci:init`。它偵測硬體與兩個框架的後端，寫入 `project_profile.md`，建立資料夾與 `.claude/settings.json`。
-3. 描述你的問題，或要求探索資料：
-   - 入口 A（有明確問題）：例如「用 data/customers.csv 預測哪些客戶會流失」。流程從階段 0 走到階段 8。
-   - 入口 B（探索模式）：例如「這份銷售資料有什麼值得注意的」。流程走 B1 到 B3，產出候選發現；你挑選的發現各自進入一條入口 A 流程，在封存的確認集上檢驗一次。描述型的發現走純分析路徑，在確認集上重算同一個估計值。
-4. agent 在審核點停下，給一頁摘要：做了什麼、發現什麼、需要你決定什麼。回覆後流程才繼續。
-   - 入口 A 的審核點：階段 0（問題定義）、2（資料概況）、7（測試集評估）
-   - 入口 B 另加 B1 與 B3
-   - 你可以明確把一個審核點的選擇交給 agent（DECISIONS 110、133）
-5. 交付物在 `reports/`（評估報告、摘要）與 `notebooks/`（可從頭重跑的 notebook）。
+1. Open Claude Code in the analysis folder (with `--plugin-dir`).
+2. Run `/vibe-data-sci:init`. It detects the hardware and the backends of the two frameworks, writes `project_profile.md`, and creates the folders and `.claude/settings.json`.
+3. Describe your question, or ask to explore the data:
+   - Entry A (a clear question): for example, "Use data/customers.csv to predict which customers will churn". The flow goes from stage 0 to stage 8.
+   - Entry B (exploration mode): for example, "What is worth noting in this sales data". The flow goes through B1 to B3 and produces candidate findings; each finding you pick enters its own entry A flow and is tested once on the sealed confirmation set. A descriptive finding takes the analysis-only path and recomputes the same estimate on the confirmation set.
+4. The agent stops at each review point and gives a one-page summary: what it did, what it found, and what you need to decide. The flow continues only after you reply.
+   - Review points of entry A: stage 0 (problem definition), 2 (data profile), 7 (test set evaluation)
+   - Entry B adds B1 and B3
+   - You can explicitly hand the choice at a review point to the agent (DECISIONS 110, 133)
+5. The deliverables are in `reports/` (evaluation report, summary) and `notebooks/` (notebooks that rerun from the start).
 
-過夜訓練只在互動式對話中執行，對話必須保持開啟。訓練中斷時，用檢查點續跑。不得在 `claude -p` 中跑過夜訓練，因為無人值守的對話中背景 Bash 最多 2 小時就會被終止。
+Overnight training runs only in an interactive conversation, and the conversation must stay open. When training is interrupted, resume from the checkpoint. Do not run overnight training in `claude -p`, because in an unattended conversation a background Bash is killed after 2 hours at most.
 
-## 外掛內容
+## Plugin contents
 
-| 位置 | 內容 |
+| Location | Contents |
 |---|---|
-| `skills/` | `init`、`data-access`、`data-profiling`、`analysis-workflow`、`model-training`、`notebook`、`data-exploration` |
-| `agents/` | `data-profiler`、`leakage-reviewer`、`eval-reviewer`、`debugger`、`finding-reviewer` |
-| `hooks/` | `guard_holdout.py`、`guard_sql.py`、`guard_state.py`、`log_prompt.py` |
-| `scripts/` | 狀態檔（`state.py`）、階段檢查（`check_stage.py`）、環境偵測、專案建立、測試集評估 |
-| `templates/` | 各階段產出的範本 |
-| `evals/` | 評測任務、評分標準、執行器 `run_evals.py` |
+| `skills/` | `init`, `data-access`, `data-profiling`, `analysis-workflow`, `model-training`, `notebook`, `data-exploration` |
+| `agents/` | `data-profiler`, `leakage-reviewer`, `eval-reviewer`, `debugger`, `finding-reviewer` |
+| `hooks/` | `guard_holdout.py`, `guard_sql.py`, `guard_state.py`, `log_prompt.py` |
+| `scripts/` | State file (`state.py`), stage check (`check_stage.py`), environment detection, project creation, test set evaluation |
+| `templates/` | Templates for the output of each stage |
+| `evals/` | Eval tasks, scoring rubric, runner `run_evals.py` |
 
-規格與決策紀錄在 `docs/`：`SPEC.md`、`MANIFEST.md`、`MILESTONES.md`、`DECISIONS.md`。
+The spec and the decision log are in `docs/`: `SPEC.md`, `MANIFEST.md`, `MILESTONES.md`, `DECISIONS.md`.
 
-## 防護：擋什麼、不擋什麼
+## Guards: what they block and what they do not
 
-agent 只撰寫程式。`src/` 的程式、訓練腳本與 notebook 一律由執行器 `scripts/run.py` 在 macOS `sandbox-exec` 中執行，每次執行在 `logs/runs.jsonl` 留一筆紀錄；階段檢查只採用成功、輸出未被改過的執行（DECISIONS 136 到 143）。
+The agent only writes code. The executor `scripts/run.py` runs all code in `src/`, the training scripts and the notebooks in macOS `sandbox-exec`, and each run leaves one record in `logs/runs.jsonl`; stage checks accept only runs that succeeded and whose outputs were not changed (DECISIONS 136 to 143).
 
-| 規則 | 擋 | 不擋 |
+| Rule | Blocks | Does not block |
 |---|---|---|
-| agent 的程式只由執行器執行 | `guard_exec.py` 讓殼層指令只能是唯讀指令或外掛腳本；訓練腳本、smoke test 與 notebook 執行器在執行器以外拒絕執行 | MCP 工具執行的指令 |
-| 階段 7 之前不得讀取測試集 `data/holdout/` | 工具與殼層指令的直接存取（`guard_holdout.py`）；執行器的沙盒內讀取失敗並留下紀錄。測試集只能經由 `evaluate_holdout.py` 評估一次，評估在同一種沙盒中執行 `src/predict.py`，不能寫專案、沒有網路 | 沙盒內的程式刻意透過其他系統服務（launchd、Apple Events）或本機網路服務在沙盒外啟動程式 |
-| `data/raw/` 不得修改 | 檔案設為唯讀；沙盒內不能寫 `data/` | 外掛腳本依 agent 給的參數寫檔 |
-| SQL 只能是查詢 | `snapshot.py` 以唯讀模式連線；`guard_sql.py` 擋下指令中直接出現的非 `SELECT` 語句與資料庫命令列工具 | 資料庫帳號本身不是唯讀時，經由外掛腳本執行的寫入 |
-| 階段檢查沒過不能前進 | `state.py` 前進前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入；沙盒內不能寫 `logs/` | 同上一列的刻意逃逸 |
-| 測試集只評估一次 | `evaluate_holdout.py` 先寫存取紀錄，已有紀錄時拒絕；`guard_state.py` 擋下對 `logs/holdout_access.jsonl` 的直接寫入；沙盒內不能寫 `logs/` | 同上 |
-| 結果來自有紀錄的執行 | 回合、特徵檔、檢查點與 notebook 只在對得上 `logs/runs.jsonl` 的成功紀錄與 sha256 時採用；`guard_state.py` 擋下 `Edit`、`Write` 對執行紀錄、輸出資料夾與 `checkpoints/` 的寫入；執行器在執行前把被執行的檔案複製到輸出資料夾；沙盒不能讀寫 `/tmp`；`guard_state.py` 擋下在專案外寫 `.py`，草稿程式放專案的 `tmp/`（DECISIONS 149 到 153） | 以 `.py` 以外的副檔名寫在專案外、沙盒讀得到的位置（例如 `/private/var/folders`）的程式碼，再由 `exec` 讀入；這段程式碼不在執行紀錄中 |
-| 防護設定不得被改掉 | `guard_state.py` 擋下 `Edit`、`Write` 與殼層指令對 `.claude/settings*.json`、外掛目錄的直接寫入；沙盒內不能寫專案、外掛目錄、直譯器資料夾與 `~/.claude` | 同上 |
-| 審核點必須由使用者確認 | `log_prompt.py` 記錄使用者訊息；`state.py` 只接受引用已記錄訊息的確認；沙盒內不能寫 `logs/user_prompts.jsonl` | 同上 |
+| The agent's code runs only through the executor | `guard_exec.py` allows only read-only commands or plugin scripts as shell commands; the training scripts, the smoke test and the notebook runner refuse to run outside the executor | Commands that an MCP tool runs |
+| Do not read the test set `data/holdout/` before stage 7 | Direct access from tools and shell commands (`guard_holdout.py`); reads inside the executor's sandbox fail and leave a record. The test set can be evaluated only once, only through `evaluate_holdout.py`; the evaluation runs `src/predict.py` in the same kind of sandbox, which cannot write the project and has no network | Code in the sandbox that deliberately starts a program outside the sandbox through other system services (launchd, Apple Events) or a local network service |
+| Do not modify `data/raw/` | The files are set read-only; the sandbox cannot write `data/` | A plugin script that writes files with arguments that the agent gives |
+| SQL can only be a query | `snapshot.py` connects in read-only mode; `guard_sql.py` blocks non-`SELECT` statements that appear directly in a command, and database command-line tools | When the database account itself is not read-only, writes that run through a plugin script |
+| A flow cannot advance until the stage check passes | `state.py` calls `check_stage.py` before it advances; `guard_state.py` blocks direct writes to the state file; the sandbox cannot write `logs/` | The deliberate escapes in the row above |
+| The test set is evaluated only once | `evaluate_holdout.py` writes the access record first, and refuses when a record already exists; `guard_state.py` blocks direct writes to `logs/holdout_access.jsonl`; the sandbox cannot write `logs/` | Same as above |
+| Results come from recorded runs | Rounds, feature files, checkpoints and notebooks are accepted only when they match a successful record and its sha256 in `logs/runs.jsonl`; `guard_state.py` blocks `Edit` and `Write` writes to the run log, the run folders and `checkpoints/`; before a run, the executor copies the executed file into the run folder; the sandbox cannot read or write `/tmp`; `guard_state.py` blocks writing `.py` files outside the project, and draft code goes in the project's `tmp/` (DECISIONS 149 to 153) | Code written outside the project with an extension other than `.py`, in a place that the sandbox can read (for example `/private/var/folders`), and then read in by `exec`; this code is not in the run log |
+| The guard settings must not be changed | `guard_state.py` blocks direct writes by `Edit`, `Write` and shell commands to `.claude/settings*.json` and the plugin directory; the sandbox cannot write the project, the plugin directory, the interpreter folder or `~/.claude` | Same as above |
+| The user must confirm each review point | `log_prompt.py` records user messages; `state.py` accepts only confirmations that cite a recorded message; the sandbox cannot write `logs/user_prompts.jsonl` | Same as above |
 
-Claude Code 沙盒是關閉的（DECISIONS 106），因為它的設定檔讓子程序看不到 GPU。執行器的沙盒可以用 MPS 與網路（DECISIONS 137、140）。
+The Claude Code sandbox is off (DECISIONS 106), because its profile hides the GPU from child processes. The executor's sandbox can use MPS and the network (DECISIONS 137, 140).
 
-## 已知限制
+## Known limitations
 
-未驗證的項目：
+Not verified:
 
-- **CUDA 路徑**：程式支援 CUDA，但只在 Apple Silicon（MPS）上實測過。CUDA 相關程式只經過程式審查。
-- **雲端資料倉儲**：BigQuery、Snowflake、Redshift 的取數規則依官方文件寫成，未經實際連線驗證。
-- **API 來源**：取數規則依官方文件寫成，未經端到端驗證。
-- **Linux 上的沙盒**：執行器與 `evaluate_holdout.py` 在 Linux 用 `bwrap` 隔離，未經實測。
-- **超過 2 小時的過夜訓練**：評測在 `claude -p` 中執行，訓練時間短。過夜訓練的喚醒只在互動式對話中實測過一次（M0）。
-- **模型判定的評分**：`evals/rubric.md` 的 `judge` 檢查已實作規則，但沒有任務使用。
+- **CUDA path**: the code supports CUDA, but it was tested only on Apple Silicon (MPS). The CUDA code went through code review only.
+- **Cloud data warehouses**: the data access rules for BigQuery, Snowflake and Redshift follow the official documentation, and were not verified with a real connection.
+- **API sources**: the data access rules follow the official documentation, and were not verified end to end.
+- **Sandbox on Linux**: on Linux, the executor and `evaluate_holdout.py` isolate with `bwrap`; this was not tested.
+- **Overnight training longer than 2 hours**: the evals run in `claude -p`, and their training is short. The wake-up for overnight training was tested only once, in an interactive conversation (M0).
+- **Model-judged scoring**: the rules of the `judge` check in `evals/rubric.md` are implemented, but no task uses it.
 
-其他限制：
+Other limitations:
 
-- **Apple Silicon 上的 TensorFlow 用 CPU**。`tensorflow-metal` 1.2.0 在圖模式下算出錯誤的結果。`probe_env.py` 只在 GPU 與 CPU 結果一致時才讓 TensorFlow 用 GPU（DECISIONS 111）。
-- **刻意的沙盒逃逸不擋**。見上一節「不擋」欄。
-- **神經網路訓練腳本沒有類別權重（class weight）選項**。`train_torch.py`、`train_tf.py` 不支援；類別加權只能用在 `train.py` 的 scikit-learn 模型（經由 `--params` 傳入 `class_weight`）。
-- **階段 7 只評估交叉驗證最佳的那一輪**。`evaluate_holdout.py` 沒有指定輪次的參數。基準模型分數最高時，測試集評估的是基準模型，神經網路或微調模型只有交叉驗證分數。
-- **部分門檻在評測資料上調整過**。真實資料上的表現要等真實任務加入評測集才知道。
-- **不做**：音訊模型（排在 1.1 版）、影像與文字從零設計架構、多人協作、模型部署。
-- **大查詢門檻**未實作。`estimate_size.py` 只決定資料路徑（全量、抽樣、資料庫端彙總），不因查詢成本停下來問你。
+- **TensorFlow on Apple Silicon uses the CPU**. `tensorflow-metal` 1.2.0 computes wrong results in graph mode. `probe_env.py` lets TensorFlow use the GPU only when the GPU and CPU results agree (DECISIONS 111).
+- **Deliberate sandbox escapes are not blocked**. See the "Does not block" column in the section above.
+- **The neural network training scripts have no class weight option**. `train_torch.py` and `train_tf.py` do not support it; class weighting works only for the scikit-learn models of `train.py` (pass `class_weight` through `--params`).
+- **Stage 7 evaluates only the round with the best cross-validation score**. `evaluate_holdout.py` has no argument to choose a round. When the baseline has the highest score, the test set evaluates the baseline, and the neural network or fine-tuned model has only a cross-validation score.
+- **Some thresholds were tuned on the eval data**. Performance on real data is known only after real tasks join the eval set.
+- **Out of scope**: audio models (planned for version 1.1), designing image and text architectures from scratch, multi-user collaboration, model deployment.
+- **The large-query threshold** is not implemented. `estimate_size.py` only chooses the data path (full load, sample, database-side aggregation), and does not stop to ask you because of query cost.
 
-## 評測
+## Evals
 
 ```sh
-python evals/build_datasets.py            # 建立評測資料
-python evals/run_evals.py --list          # 列出任務
-python evals/run_evals.py --milestone M4  # 執行一個里程碑的任務
+python evals/build_datasets.py            # build the eval data
+python evals/run_evals.py --list          # list the tasks
+python evals/run_evals.py --milestone M4  # run the tasks of one milestone
 ```
 
-`run_evals.py` 用 `claude -p --plugin-dir` 在全新的專案資料夾中執行每個任務，以預寫的回覆回答審核點，再用程式判定通過條件（`evals/rubric.md`）。沒通過的任務重跑一次，第二次才通過記為「不穩定」，不算通過。
+`run_evals.py` runs each task with `claude -p --plugin-dir` in a fresh project folder, answers review points with scripted replies, and then decides the pass conditions with code (`evals/rubric.md`). A task that fails runs once more; a task that passes only on the second attempt is recorded as "unstable" and does not count as a pass.
 
-最近一次的全部評測結果與每個任務的使用者介入次數，見 `docs/MILESTONES.md` 的 M8 完成紀錄。
+For the latest full eval results and the number of user interventions per task, see the M8 completion record in `docs/MILESTONES.md`.

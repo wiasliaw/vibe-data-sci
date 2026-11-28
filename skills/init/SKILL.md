@@ -3,45 +3,53 @@ name: init
 description: Set up a vibe-data-sci analysis project in the current folder. Detects the hardware and the GPU backend of PyTorch and TensorFlow, creates the project folders, writes project_profile.md and the project settings. Use when the user runs /vibe-data-sci:init, or asks for data analysis or modeling in a folder that has no project_profile.md. Run it again after the hardware, the Python environment or the plugin version changes.
 ---
 
-# 初始化專案
+# Initialize the project
 
-在使用者的分析資料夾（目前的工作目錄）建立 vibe-data-sci 專案。全部步驟用腳本完成，不要手動建立資料夾或改設定檔，因為 `.claude/settings.json` 受防護掛鉤保護，手動編輯會被擋。
+Create a vibe-data-sci project in the user's analysis folder (the current working directory). Do every step with the scripts; do not create folders or edit settings files by hand, because a guard hook protects `.claude/settings.json` and blocks manual edits.
 
-## 步驟
+## Language
 
-1. **找出專案直譯器**。執行：
+Write messages to the user, and the prose you add to reports and notebooks, in the language the
+user writes in. Keep fixed strings in English exactly as written in this plugin: report headings,
+`Verdict:` lines, `[TO FILL]` markers, and log line formats. `check_stage.py` and the hooks match
+them literally, so a translated heading fails the stage check. When you hand work to a subagent,
+name the user's language in the brief.
+
+## Steps
+
+1. **Find the project interpreter**. Run:
 
    ```sh
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/probe_env.py" --find-python --project .
    ```
 
-   專案已有 `project_profile.md` 時，候選清單的第一個就是其中記錄的直譯器；沿用它，除非使用者要求更換。理由：換直譯器會讓之前的快照、模型與 notebook 在不同的環境中執行。其他情況選分數最高的那一個。分數為 0 或沒有 pandas、scikit-learn 時，停下來告訴使用者：建議用 `uv venv --python 3.12 .venv` 建環境並安裝 `pandas pyarrow scikit-learn statsmodels openpyxl jupytext nbclient ipykernel`，需要神經網路再加 `torch` 或 `"tensorflow>=2.18,<2.20" tensorflow-metal`。理由：TensorFlow 2.21 在 Apple Silicon 上裝了 `tensorflow-metal` 後無法匯入。不要自行安裝套件。
+   When the project already has `project_profile.md`, the first candidate in the list is the interpreter recorded there; keep it unless the user asks for a change. Reason: a different interpreter makes the earlier snapshots, models and notebooks run in a different environment. Otherwise, pick the one with the highest score. When the score is 0, or pandas or scikit-learn is missing, stop and tell the user: recommend creating an environment with `uv venv --python 3.12 .venv` and installing `pandas pyarrow scikit-learn statsmodels openpyxl jupytext nbclient ipykernel`, plus `torch` or `"tensorflow>=2.18,<2.20" tensorflow-metal` when neural networks are needed. Reason: TensorFlow 2.21 on Apple Silicon fails to import once `tensorflow-metal` is installed. Do not install packages yourself.
 
-2. **偵測並寫入 `project_profile.md`**：
+2. **Detect and write `project_profile.md`**:
 
    ```sh
-   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/probe_env.py" --python <專案直譯器的絕對路徑> --project . --write
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/probe_env.py" --python <absolute path of the project interpreter> --project . --write
    ```
 
-   它會在獨立的子程序中匯入 PyTorch 與 TensorFlow，匯入失敗時記錄原因，不會中止。CUDA 的偵測有實作但未經實機驗證，報告時要照實說。
+   It imports PyTorch and TensorFlow in a separate subprocess; when an import fails, it records the reason and does not stop. CUDA detection is implemented but not verified on real hardware; say so plainly in the report.
 
-3. **建立資料夾與專案設定**：
+3. **Create the folders and the project settings**:
 
    ```sh
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scaffold.py" --project .
    ```
 
-   它建立 `data/raw`、`data/interim`、`data/holdout`、`notebooks`、`src`、`experiments`、`checkpoints`、`reports`、`logs`，以及狀態檔與兩份紀錄檔，並在 `.claude/settings.json` 寫入 `sandbox.enabled: false` 與外掛腳本的權限規則。重複執行不會覆寫既有檔案。
+   It creates `data/raw`, `data/interim`, `data/holdout`, `notebooks`, `src`, `experiments`, `checkpoints`, `reports` and `logs`, plus the state file and the two log files, and writes `sandbox.enabled: false` and the permission rules for the plugin scripts to `.claude/settings.json`. Running it again does not overwrite existing files.
 
-4. **資料來源**。使用者的訊息若已指出資料來源，記下來交給 data-access 技能；沒有就說明之後給檔案路徑或連線方式即可。資料庫帳號必須唯讀，這一點在取數時由 data-access 技能確認。
+4. **Data sources**. When the user's message already names a data source, note it and pass it to the data-access skill; when it does not, explain that a file path or connection details can come later. The database account must be read-only; the data-access skill checks this when it fetches the data.
 
-5. **回報**：用一頁摘要說明偵測到的 GPU 與記憶體、兩個框架各自的後端、專案直譯器、資料記憶體預算、建立了哪些資料夾，以及防護做了什麼、沒做什麼：
+5. **Report**: in a one-page summary, state the detected GPU and memory, the backend of each of the two frameworks, the project interpreter, the data memory budget, which folders were created, and what the guards do and do not do:
 
-   - Claude Code 沙盒是關閉的（DECISIONS 106），理由是它的設定檔讓子程序看不到 GPU。agent 寫的程式改由執行器 `scripts/run.py` 在自己的沙盒中執行，那個沙盒可以用 GPU（DECISIONS 136）。
-   - 掛鉤擋下工具與指令對 `data/holdout/`、狀態檔、兩份紀錄檔、`.claude/settings*.json` 的直接存取。
-   - 測試集只能經由 `evaluate_holdout.py` 評估一次。
-   - 不擋：腳本在程式內讀取的路徑，掛鉤看不到。不要說這些機制無法繞過。
+   - The Claude Code sandbox is off (DECISIONS 106), because its configuration hides the GPU from subprocesses. Instead, the executor `scripts/run.py` runs the code that the agent writes in its own sandbox, and that sandbox can use the GPU (DECISIONS 136).
+   - Hooks block direct access by tools and commands to `data/holdout/`, the state file, the two log files and `.claude/settings*.json`.
+   - The test set can be evaluated only once, through `evaluate_holdout.py`.
+   - Not blocked: the paths that a script reads inside its code; the hooks cannot see them. Do not say that these mechanisms cannot be bypassed.
 
-## 注意
+## Notes
 
-- 外掛更新後安裝路徑會改變，`permissions.allow` 的規則會失效，外掛腳本開始需要確認。這時重新執行本技能。
+- After a plugin update, the install path changes, the `permissions.allow` rules stop working, and the plugin scripts start to ask for permission. Run this skill again then.

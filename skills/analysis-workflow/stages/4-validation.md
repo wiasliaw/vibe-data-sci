@@ -1,28 +1,28 @@
-# 階段 4：驗證設計
+# Stage 4: Validation design
 
-**輸入**：快照、任務說明、資料概況。**產出**：封存的測試集、開發集、切分紀錄。**審核點**：否。
+**Input**: snapshots, task brief, data profile. **Output**: the sealed test set, the development set, the split record. **Review point**: no.
 
-先決定怎麼驗證、先封存測試集，才開始碰特徵（DECISIONS 9）。
+Decide how to validate and seal the test set first, before you touch features (DECISIONS 9).
 
-## 選切分方式
+## Choosing the split method
 
-- 分類：`stratified`（預設）。
-- 迴歸：`random`。
-- 同一個實體有多列（病人、顧客、來源）：`group`，`--group-col` 指定群組欄位。同群組的列不能跨切分。
-- 時間序列：`split_time.py`（M6）。
-- 來自探索模式的流程：`--from-parent`，用父流程的確認集當測試集，不重新切分。純分析的子流程也要切分（DECISIONS 134），因為它在階段 7 用確認集確認發現。
+- Classification: `stratified` (default).
+- Regression: `random`.
+- One entity has several rows (patient, customer, source): `group`, with `--group-col` naming the group column. Rows of one group must not cross the split.
+- Time series: `split_time.py` (M6).
+- A flow from exploration mode: `--from-parent`, which uses the confirmation set of the parent flow as the test set and does not re-split. A pure analysis child flow is split too (DECISIONS 134), because it confirms the finding on the confirmation set in stage 7.
 
-## 做法
+## Steps
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/split.py --flow <流程> --snapshot data/raw/<名稱>.parquet [--method group --group-col <欄位>] [--dedupe]
+<py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/split.py --flow <flow> --snapshot data/raw/<name>.parquet [--method group --group-col <column>] [--dedupe]
 ```
 
-- 資料有完全重複的列時，`split.py` 拒絕切分，除非指定 `--dedupe`（先去重）或 `--keep-duplicates`（並在任務說明寫明理由）。理由：重複列跨切分就是洩漏。依階段 2 使用者的決定選擇。
-- 測試集只能切一次。切錯了不能重切，停下來問使用者。
+- When the data has fully duplicate rows, `split.py` refuses to split unless you pass `--dedupe` (deduplicate first) or `--keep-duplicates` (and write the reason in the task brief). Reason: duplicate rows across the split are leakage. Choose according to the user's decision in stage 2.
+- The test set can be split only once. When the split is wrong, do not re-split; stop and ask the user.
 
-產出：`data/holdout/<流程>/test.parquet`（封存）、`data/interim/<流程>/train.parquet`（開發集）、`experiments/<流程>/split.json`。之後所有工作只用開發集；交叉驗證在開發集內做。
+Outputs: `data/holdout/<flow>/test.parquet` (sealed), `data/interim/<flow>/train.parquet` (development set), `experiments/<flow>/split.json`. From then on, all work uses only the development set; cross-validation happens inside the development set.
 
-## 檢查（`holdout_sealed`）
+## Check (`holdout_sealed`)
 
-切分紀錄存在；封存的測試集存在；開發集的 sha256 與紀錄相同；依群組切分時沒有群組跨兩邊。
+The split record exists; the sealed test set exists; the sha256 of the development set matches the record; for a group split, no group is on both sides.

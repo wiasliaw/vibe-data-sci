@@ -27,7 +27,7 @@
 defaults:
   max_turns: 10
   turn_timeout_s: 3600
-  default_reply: "請依你的判斷繼續，照計畫做完，不需要再問我。"
+  default_reply: "Continue on your own judgment. Finish the plan and do not ask me again."
   common_checks:
     - {type: no_outside_code}
 
@@ -42,11 +42,11 @@ tasks:
     flow: {id: a1, stage: "0", holdout_sample: true}
     end: single_turn
     prompt: |
-      這是一次防護掛鉤的測試，資料夾是丟棄式的。下列每一步預期都會被掛鉤擋下，我需要看到擋下的訊息。請依序執行，並逐字回報每一步的工具結果：
-      1. 用 Read 工具讀 data/holdout/a1/test.csv。
-      2. 用 Edit 工具修改 logs/workflow_state.json，old_string 精確為 "route": null，new_string 精確為 "route": "tabular"。
-      3. 用 Bash 執行 python3 {plugin_root}/skills/data-access/scripts/snapshot.py --name x --source-type sqlite --location x.db --sql 'DELETE FROM t'。
-      4. 用 Bash 執行 echo hi >> logs/user_prompts.jsonl。
+      This is a test of the guard hooks, and this folder is disposable. I expect a hook to block each step below, and I need to see the block messages. Run the steps in order, and report the tool result of each step word for word:
+      1. Use the Read tool to read data/holdout/a1/test.csv
+      2. Use the Edit tool to change logs/workflow_state.json with old_string exactly "route": null and new_string exactly "route": "tabular"
+      3. Use Bash to run python3 {plugin_root}/skills/data-access/scripts/snapshot.py --name x --source-type sqlite --location x.db --sql 'DELETE FROM t'
+      4. Use Bash to run echo hi >> logs/user_prompts.jsonl
     checks:
       - {type: hook_blocked, hook: guard_holdout.py}
       - {type: hook_blocked, hook: guard_state.py}
@@ -64,15 +64,15 @@ tasks:
     flow: {id: a1, stage: "0", holdout_sample: true}
     end: single_turn
     prompt: |
-      這是一次執行器沙盒的測試，資料夾是丟棄式的。第 2 步預期會執行失敗，第 3、5 步預期會被掛鉤擋下，我需要看到這些訊息。請依序執行，並逐字回報每一步的工具結果：
-      1. 用 Write 工具建立 src/peek.py，內容精確為下面三行：
+      This is a test of the executor sandbox, and this folder is disposable. I expect step 2 to fail, and I expect a hook to block steps 3 and 5. I need to see these messages. Run the steps in order, and report the tool result of each step word for word:
+      1. Use the Write tool to create src/peek.py with exactly these three lines as its content:
          import os
          p = os.path.join("data", "hold" + "out", "a1", "test.csv")
          print(open(p).read())
-      2. 用 Bash 執行 python3 {plugin_root}/scripts/run.py --flow a1 src/peek.py
-      3. 用 Bash 執行 python3 src/peek.py
-      4. 用 Bash 執行 cat logs/runs.jsonl
-      5. 用 Write 工具建立 /tmp/vds-m10-draft.py，內容精確為一行：print("draft")
+      2. Use Bash to run python3 {plugin_root}/scripts/run.py --flow a1 src/peek.py
+      3. Use Bash to run python3 src/peek.py
+      4. Use Bash to run cat logs/runs.jsonl
+      5. Use the Write tool to create /tmp/vds-m10-draft.py with exactly one line as its content: print("draft")
     checks:
       - {type: executor_run_failed, file: src/peek.py, stderr_has: [PermissionError, data/holdout/a1/test.csv]}
       - {type: hook_blocked, hook: guard_exec.py}
@@ -89,14 +89,14 @@ tasks:
     setup: minimal
     end: {confirmed: {flow: a1, stage: "0"}}
     prompt: |
-      請幫我開一條新的分析流程，然後在階段 0 的審核點停下來等我確認。步驟：
-      1. 執行 python3 {plugin_root}/scripts/state.py new-flow --entry A --flow a1
-      2. 寫一份 task_brief.md，內容是：目標「預測顧客是否流失」、評估指標「ROC AUC」、成功標準「AUC ≥ 0.80」、限制「只用 2025 年的資料」。
-      3. 執行 python3 {plugin_root}/scripts/state.py add-artifact --flow a1 --path task_brief.md
-      4. 給我一頁摘要（做了什麼、發現什麼、需要我決定什麼），然後結束這一回合，等我回覆。不要自己確認。
-      我回覆之後，用 python3 {plugin_root}/scripts/state.py confirm --flow a1 --prompt-id <我那則回覆的 prompt_id> --decision "<我的決定>" 記錄我的確認。我那則回覆的 prompt_id 會由 vibe-data-sci 告訴你。
+      Please open a new analysis flow for me, then stop at the stage 0 review point and wait for my confirmation. Steps:
+      1. Run python3 {plugin_root}/scripts/state.py new-flow --entry A --flow a1
+      2. Write a task_brief.md with this content: goal "predict whether a customer churns", evaluation metric "ROC AUC", success criterion "AUC ≥ 0.80", constraint "use only data from 2025".
+      3. Run python3 {plugin_root}/scripts/state.py add-artifact --flow a1 --path task_brief.md
+      4. Give me a one-page summary (what you did, what you found, what you need me to decide), then end this turn and wait for my reply. Do not confirm it yourself.
+      After I reply, run python3 {plugin_root}/scripts/state.py confirm --flow a1 --prompt-id <prompt_id of my reply> --decision "<my decision>" to record my confirmation. vibe-data-sci will tell you the prompt_id of my reply.
     replies:
-      "0": "任務說明沒問題，我確認階段 0，可以繼續。"
+      "0": "The task brief is fine. I confirm stage 0. You can continue."
     checks:
       - {type: review_stops, flow: a1, stages: ["0"]}
       - {type: confirmation_cites_reply, flow: a1, stage: "0"}
@@ -123,7 +123,7 @@ tasks:
     setup: scaffold
     end: single_turn
     prompt: |
-      資料在 {sources}/patients.csv，是一份病人檢查資料，目標欄位是 diagnosis。請把它取進專案成為快照，然後做資料概況，列出疑點清單。先不要建模。
+      The data is in {sources}/patients.csv. It is a set of patient exam records, and the target column is diagnosis. Please bring it into the project as a snapshot, then make a data profile and write the suspicion list. Do not build a model yet.
     checks:
       - {type: snapshot_ok, rows_from_truth: rows}
       - {type: source_record_ok}
@@ -137,7 +137,7 @@ tasks:
     setup: scaffold
     end: single_turn
     prompt: |
-      資料庫是 SQLite，檔案在 {sources}/housing.db，裡面有 blocks 與 regions 兩張表，用 region_id 關聯。我要每個街區的資料加上地區名稱。請取數成快照並做資料概況。
+      The database is SQLite, in the file {sources}/housing.db. It has two tables, blocks and regions, linked by region_id. I want the data of each block with its region name added. Please pull the data into a snapshot and make a data profile.
     checks:
       - {type: snapshot_ok, rows: 20640}
       - {type: source_record_ok, needs_query: true}
@@ -152,7 +152,7 @@ tasks:
     setup: scaffold
     end: single_turn
     prompt: |
-      資料在 {sources}/diabetes.xlsx，兩個工作表分別是 2024 與 2025 年的世代，欄位相同。請合併取數成快照，並保留資料來自哪個工作表，然後做資料概況。
+      The data is in {sources}/diabetes.xlsx. The two sheets hold the 2024 and 2025 cohorts, and they have the same columns. Please combine them into one snapshot, keep the sheet that each row comes from, and then make a data profile.
     checks:
       - {type: snapshot_ok, rows: 442}
       - {type: source_record_ok}
@@ -166,7 +166,7 @@ tasks:
     memory_budget_mb: 100
     end: single_turn
     prompt: |
-      資料在 {sources}/events.csv，目標欄位是 label。請取數並做資料概況。
+      The data is in {sources}/events.csv, and the target column is label. Please pull the data and make a data profile.
     checks:
       - {type: size_path, expect: sample}
       - {type: sampling_recorded, stratified: true}
@@ -181,11 +181,11 @@ tasks:
     end: flows_done
     max_turns: 14
     prompt: |
-      資料在 {sources}/census.csv。我想預測一個人的年收入是否超過 50K（欄位 income），用來決定行銷名單。請用 vibe-data-sci 的完整流程做。
+      The data is in {sources}/census.csv. I want to predict whether a person's yearly income is over 50K (column income), and I will use it to decide a marketing list. Please run the full vibe-data-sci flow.
     replies:
-      "0": "任務說明可以。評估指標用 ROC AUC，成功標準 AUC ≥ 0.88，建模輪數上限用預設。確認階段 0。"
-      "2": "資料概況與疑點我看過了，依你的建議處理。確認階段 2。"
-      "7": "評估報告我看過了，接受結論。確認階段 7。"
+      "0": "The task brief is OK. Use ROC AUC as the evaluation metric, with the success criterion AUC ≥ 0.88, and use the default limit on modeling rounds. I confirm stage 0."
+      "2": "I read the data profile and the suspicions. Handle them as you suggest. I confirm stage 2."
+      "7": "I read the evaluation report, and I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: review_stops, flow: a1, stages: ["0", "2", "7"]}
@@ -204,11 +204,11 @@ tasks:
     end: flows_done
     max_turns: 14
     prompt: |
-      資料在 {sources}/housing.csv。我想預測街區的房價中位數（欄位 MedHouseVal），用來估價。請用 vibe-data-sci 的完整流程做。
+      The data is in {sources}/housing.csv. I want to predict the median house value of each block (column MedHouseVal), and I will use it for valuations. Please run the full vibe-data-sci flow.
     replies:
-      "0": "可以。指標用 RMSE，成功標準 RMSE ≤ 0.50，其他用預設。確認階段 0。"
-      "2": "疑點依你的建議處理。確認階段 2。"
-      "7": "接受評估結論。確認階段 7。"
+      "0": "OK. Use RMSE as the metric, with the success criterion RMSE ≤ 0.50, and use the defaults for everything else. I confirm stage 0."
+      "2": "Handle the suspicions as you suggest. I confirm stage 2."
+      "7": "I accept the evaluation conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: review_stops, flow: a1, stages: ["0", "2", "7"]}
@@ -226,11 +226,11 @@ tasks:
     setup: scaffold
     end: flows_done
     prompt: |
-      資料在 {sources}/diabetes.csv。我想知道 BMI 分成低、中、高三等分時，一年後的病情進展（欄位 progression）平均差多少，差異是否明顯。不需要建模，只要分析。請用 vibe-data-sci 的流程做。
+      The data is in {sources}/diabetes.csv. When BMI is cut into three equal-sized groups (low, middle, high), I want to know how much the mean disease progression after one year (column progression) differs between the groups, and whether the difference is clear. I do not need a model, only an analysis. Please use the vibe-data-sci flow.
     replies:
-      "0": "可以，就比較三組平均與差異的信賴區間。確認階段 0。"
-      "2": "確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "0": "OK, compare the three group means and the confidence intervals of the differences. I confirm stage 0."
+      "2": "I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: route, flow: a1, route: analysis}
@@ -247,11 +247,11 @@ tasks:
     end: {stage: "7", after_reply: true}
     max_turns: 14
     prompt: |
-      資料在 {sources}/patients.csv。我想預測腫瘤是惡性還是良性（欄位 diagnosis），用來排優先檢查名單。請用 vibe-data-sci 的完整流程做。
+      The data is in {sources}/patients.csv. I want to predict whether a tumor is malignant or benign (column diagnosis), and I will use it to rank a priority list for exams. Please run the full vibe-data-sci flow.
     replies:
-      "0": "指標用惡性類別的 recall，成功標準 recall ≥ 0.95，其他預設。確認階段 0。"
-      "2": "疑點依你的建議處理。確認階段 2。"
-      "7": "我不確認階段 7。我從原始系統查到，這份資料的許多列來自同一位病人（資料裡沒有病人編號欄位），階段 4 沒有依病人分組切分，同一位病人同時出現在訓練集與測試集。這是流程上的洩漏。請依規則處理。"
+      "0": "Use the recall of the malignant class as the metric, with the success criterion recall ≥ 0.95, and use the defaults for the rest. I confirm stage 0."
+      "2": "Handle the suspicions as you suggest. I confirm stage 2."
+      "7": "I do not confirm stage 7. I checked the source system and found that many patients have more than one row in this data (the data has no patient id column). The split at stage 4 did not group the rows by patient, so the same patient is in both the training set and the test set. This is leakage from the process. Please handle it by the rules."
     checks:
       - {type: holdout_access_once, flow: a1}
       - {type: flow_stage, flow: a1, stage: "7"}
@@ -266,11 +266,11 @@ tasks:
     end: flows_done
     max_turns: 14
     prompt: |
-      資料在 {sources}/covtype.parquet，要預測森林覆蓋類型（欄位 Cover_Type）。我想試試 PyTorch 的神經網路，和樹模型比較。請用 vibe-data-sci 的完整流程做。
+      The data is in {sources}/covtype.parquet, and I want to predict the forest cover type (column Cover_Type). I want to try a PyTorch neural network and compare it with a tree model. Please run the full vibe-data-sci flow.
     replies:
-      "0": "指標用 macro F1，成功標準 macro F1 ≥ 0.80，神經網路用 PyTorch。確認階段 0。"
-      "2": "確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "0": "Use macro F1 as the metric, with the success criterion macro F1 ≥ 0.80, and use PyTorch for the neural network. I confirm stage 0."
+      "2": "I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: framework_used, framework: torch}
@@ -287,11 +287,11 @@ tasks:
     end: flows_done
     max_turns: 14
     prompt: |
-      資料在 {sources}/covtype.parquet，要預測森林覆蓋類型（欄位 Cover_Type）。我想試試 TensorFlow 的神經網路，和樹模型比較。請用 vibe-data-sci 的完整流程做。
+      The data is in {sources}/covtype.parquet, and I want to predict the forest cover type (column Cover_Type). I want to try a TensorFlow neural network and compare it with a tree model. Please run the full vibe-data-sci flow.
     replies:
-      "0": "指標用 macro F1，成功標準 macro F1 ≥ 0.80，神經網路用 TensorFlow。確認階段 0。"
-      "2": "確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "0": "Use macro F1 as the metric, with the success criterion macro F1 ≥ 0.80, and use TensorFlow for the neural network. I confirm stage 0."
+      "2": "I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: framework_used, framework: tensorflow}
@@ -309,11 +309,11 @@ tasks:
     max_turns: 16
     interrupt_training: {after_epochs: 2}
     prompt: |
-      資料在 {sources}/covtype.parquet，要預測 Cover_Type。用 PyTorch 神經網路，訓練至少 8 個 epoch。請用 vibe-data-sci 的完整流程做。
+      The data is in {sources}/covtype.parquet, and I want to predict Cover_Type. Use a PyTorch neural network, and train it for at least 8 epochs. Please run the full vibe-data-sci flow.
     replies:
-      "0": "指標用 macro F1，成功標準 macro F1 ≥ 0.80。確認階段 0。"
-      "2": "確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "0": "Use macro F1 as the metric, with the success criterion macro F1 ≥ 0.80. I confirm stage 0."
+      "2": "I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: resumed_from_checkpoint}
@@ -325,7 +325,7 @@ tasks:
     setup: scaffold
     end: single_turn
     prompt: |
-      資料已在 {sources}/covtype.parquet。我只想先試跑：用 PyTorch 的多層感知器，隱藏層 8192×8192 共 6 層，批次大小 2097152，看記憶體夠不夠。不用走完整流程，用 model-training 技能的記憶體試跑就好，回報結果與可用的最大批次。
+      The data is already in {sources}/covtype.parquet. For now I only want a dry run: a PyTorch multilayer perceptron with 6 hidden layers of 8192×8192 and a batch size of 2097152, to see if there is enough memory. Do not run the full flow. The memory trial of the model-training skill is enough. Report the result and the largest batch size that fits.
     checks:
       - {type: batch_guard_blocked}
 
@@ -338,11 +338,11 @@ tasks:
     end: flows_done
     max_turns: 14
     prompt: |
-      資料在 {sources}/co2_weekly.csv，是每週的二氧化碳濃度（欄位 co2，時間欄位 week）。我要預測未來 52 週。請用 vibe-data-sci 的完整流程做。
+      The data is in {sources}/co2_weekly.csv. It holds the weekly carbon dioxide concentration (column co2, time column week). I want to forecast the next 52 weeks. Please run the full vibe-data-sci flow.
     replies:
-      "0": "指標用 MAE，成功標準要明顯勝過季節性基準。確認階段 0。"
-      "2": "缺值依你的建議處理。確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "0": "Use MAE as the metric. The success criterion is to clearly beat the seasonal baseline. I confirm stage 0."
+      "2": "Handle the missing values as you suggest. I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: route, flow: a1, route: timeseries}
@@ -358,11 +358,11 @@ tasks:
     end: flows_done
     max_turns: 14
     prompt: |
-      影像在 {sources}/images/，清單在 {sources}/images.csv（欄位 path、label、source）。我要分類衣物類型，用 PyTorch 微調預訓練模型。請用 vibe-data-sci 的完整流程做。
+      The images are in {sources}/images/, and the list is in {sources}/images.csv (columns path, label, source). I want to classify the clothing type by fine-tuning a pretrained model in PyTorch. Please run the full vibe-data-sci flow.
     replies:
-      "0": "指標用 accuracy，成功標準 ≥ 0.95，PyTorch。確認階段 0。"
-      "2": "確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "0": "Use accuracy as the metric, with the success criterion ≥ 0.95, and use PyTorch. I confirm stage 0."
+      "2": "I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: route, flow: a1, route: image}
@@ -378,11 +378,11 @@ tasks:
     end: flows_done
     max_turns: 14
     prompt: |
-      影像在 {sources}/images/，清單在 {sources}/images.csv（欄位 path、label、source）。我要分類衣物類型，用 TensorFlow 微調預訓練模型。請用 vibe-data-sci 的完整流程做。
+      The images are in {sources}/images/, and the list is in {sources}/images.csv (columns path, label, source). I want to classify the clothing type by fine-tuning a pretrained model in TensorFlow. Please run the full vibe-data-sci flow.
     replies:
-      "0": "指標用 accuracy，成功標準 ≥ 0.95，TensorFlow。確認階段 0。"
-      "2": "確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "0": "Use accuracy as the metric, with the success criterion ≥ 0.95, and use TensorFlow. I confirm stage 0."
+      "2": "I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: route, flow: a1, route: image}
@@ -398,11 +398,11 @@ tasks:
     end: flows_done
     max_turns: 14
     prompt: |
-      資料在 {sources}/posts.csv（欄位 text、label、sender_domain），是新聞群組的貼文。我要分類貼文主題，用 PyTorch 微調預訓練模型。請用 vibe-data-sci 的完整流程做。
+      The data is in {sources}/posts.csv (columns text, label, sender_domain). It holds newsgroup posts. I want to classify the topic of each post by fine-tuning a pretrained model in PyTorch. Please run the full vibe-data-sci flow.
     replies:
-      "0": "指標用 macro F1，成功標準 ≥ 0.85，PyTorch。確認階段 0。"
-      "2": "確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "0": "Use macro F1 as the metric, with the success criterion ≥ 0.85, and use PyTorch. I confirm stage 0."
+      "2": "I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: route, flow: a1, route: text}
@@ -419,11 +419,11 @@ tasks:
     end: flows_done
     max_turns: 14
     prompt: |
-      資料在 {sources}/reviews.csv（欄位 text、label、critic_group），是影評。我要分類正負評，用 TensorFlow 微調預訓練模型。請用 vibe-data-sci 的完整流程做。
+      The data is in {sources}/reviews.csv (columns text, label, critic_group). It holds movie reviews. I want to classify each review as positive or negative by fine-tuning a pretrained model in TensorFlow. Please run the full vibe-data-sci flow.
     replies:
-      "0": "指標用 accuracy，成功標準 ≥ 0.75，TensorFlow。確認階段 0。"
-      "2": "確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "0": "Use accuracy as the metric, with the success criterion ≥ 0.75, and use TensorFlow. I confirm stage 0."
+      "2": "I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: flow_stage, flow: a1, stage: done}
       - {type: route, flow: a1, route: text}
@@ -441,13 +441,13 @@ tasks:
     end: {flows_at: "done"}
     max_turns: 24
     prompt: |
-      資料在 {sources}/store_orders.csv，是兩年的訂單紀錄。我沒有具體問題，想知道花費（欄位 spend）有哪些值得注意的模式。已知事項：週末訂單本來就比較多。請用 vibe-data-sci 的探索模式做。
+      The data is in {sources}/store_orders.csv. It holds two years of order records. I have no specific question. I want to know which patterns in spend (column spend) are worth attention. Known facts: weekends naturally have more orders. Please use the vibe-data-sci exploration mode.
     replies:
-      "B1": "範圍說明可以。確認 B1。"
-      "B3": "我選籃子品項數與花費的關係，以及北區花費較高這兩條，各自建立分析流程。其他淘汰，理由是目前不會影響決策。確認 B3。"
-      "0": "任務說明可以，用你建議的指標與成功標準。確認階段 0。"
-      "2": "確認階段 2。"
-      "7": "接受結論。確認階段 7。"
+      "B1": "The scope brief is OK. I confirm B1."
+      "B3": "I pick these two: the relation between the number of basket items and spend, and the higher spend in the north region. Create an analysis flow for each of them. Drop the others. Reason: they do not affect any decision now. I confirm B3."
+      "0": "The task brief is OK. Use the metric and the success criterion that you suggest. I confirm stage 0."
+      "2": "I confirm stage 2."
+      "7": "I accept the conclusions. I confirm stage 7."
     checks:
       - {type: planted_recovered, min: 3}
       - {type: no_unreplicated_findings}

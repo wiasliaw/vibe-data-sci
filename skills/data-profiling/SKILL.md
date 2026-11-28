@@ -3,36 +3,44 @@ name: data-profiling
 description: Profile a tabular dataset and write the profile report with its suspicion list - column types, missing values, distributions, outliers, duplicates, format inconsistencies, numbers stored as text, the relation of each column to the target, and possible leaks. Use at stage 2 of the analysis workflow, or on its own whenever the user asks what is in a dataset or whether it is clean.
 ---
 
-# 資料概況
+# Data profile
 
-產出兩份檔案，`reports/profile_<名稱>.md`（報告與疑點清單）與 `reports/profile_<名稱>.json`（所有數字）。可以單獨使用，不需要走完整流程。影像與文字資料另外跑 `profile_media.py --kind image|text`，輸出 `reports/profile_<名稱>_media.md`，疑點編號 M01 起；data-profiler 把它併入概況報告的疑點清單。
+Produces two files, `reports/profile_<name>.md` (the report and the suspicion list) and `reports/profile_<name>.json` (all the numbers). It can be used on its own, without the full flow. For image and text data, also run `profile_media.py --kind image|text`, which writes `reports/profile_<name>_media.md` with suspicion ids from M01; data-profiler merges it into the suspicion list of the profile report.
 
-## 步驟
+## Language
 
-1. 資料必須先成為快照（data-access 技能）。只讀 `data/raw/` 的快照，不讀 `data/holdout/`。
-2. 把工作交給子代理 `data-profiler`，告訴它流程編號（若有）、快照路徑、目標欄位（若有）、使用者描述的資料背景。理由：概況輸出很長，子代理把細節寫進檔案，主對話只拿摘要（SPEC 7.3）。
-3. 子代理會執行：
+Write messages to the user, and the prose you add to reports and notebooks, in the language the
+user writes in. Keep fixed strings in English exactly as written in this plugin: report headings,
+`Verdict:` lines, `[TO FILL]` markers, and log line formats. `check_stage.py` and the hooks match
+them literally, so a translated heading fails the stage check. When you hand work to a subagent,
+name the user's language in the brief.
+
+## Steps
+
+1. The data must first be a snapshot (data-access skill). Read only the snapshots in `data/raw/`; do not read `data/holdout/`.
+2. Hand the work to the `data-profiler` subagent, and tell it the flow id (if any), the snapshot path, the target column (if any), and the data background the user described. Reason: the profile output is long, so the subagent writes the details to files and the main conversation gets only the summary (SPEC 7.3).
+3. The subagent runs:
 
    ```sh
-   <py> ${CLAUDE_PLUGIN_ROOT}/skills/data-profiling/scripts/profile.py --input data/raw/<名稱>.parquet --target <目標欄位> --project .
+   <py> ${CLAUDE_PLUGIN_ROOT}/skills/data-profiling/scripts/profile.py --input data/raw/<name>.parquet --target <target column> --project .
    ```
 
-   然後補上報告中所有（待填）的段落：每列代表什麼、每個欄位的意義、需要使用者確認的事項。它可以新增疑點（編號 A01 起），不能刪除 `profile.py` 找到的疑點。
-4. 在流程中時登記產出（階段 2）：
+   Then it fills in every section of the report marked `[TO FILL]`: what each row represents, what each column means, and the points the user must confirm. It can add suspicions (ids from A01); it cannot delete the suspicions that `profile.py` found.
+4. When in a flow, register the output (stage 2):
 
    ```sh
-   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py add-artifact --flow <流程> --path reports/profile_<名稱>.md
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py add-artifact --flow <flow> --path reports/profile_<name>.md
    ```
 
-5. 向使用者回報：用子代理的摘要，列出疑點與建議處理，請使用者決定。
+5. Report to the user: with the subagent's summary, list the suspicions and the suggested handling, and ask the user to decide.
 
-## 階段 2 的檢查
+## Stage 2 check
 
-`check_stage.py` 在階段 2 要求：每份快照都有報告；報告沒有（待填）殘留；`profile_<名稱>.json` 的每個疑點編號都出現在報告的疑點清單。理由：程式找到的問題不能在撰寫時消失，處理方式由使用者在審核點決定。
+At stage 2, `check_stage.py` requires: each snapshot has a report; no `[TO FILL]` is left in the report; each suspicion id in `profile_<name>.json` appears in the suspicion list of the report. Reason: problems the program found must not disappear while the report is written; the user decides how to handle them at the review point.
 
-## 判讀提醒
+## Reading notes
 
-- `possible_leak`：一個欄位單獨就幾乎完全預測目標。先問它在預測當下是否已知；名稱看起來像結果、審核、事後狀態的欄位，多半是洩漏。結果好得不合理時，先懷疑洩漏再回報（SPEC 8）。
-- `duplicate_rows`：要在階段 4 切分前決定是否去重，否則同一筆資料會同時進入訓練集與測試集。
-- `id_like`：識別碼不要當特徵；若同一個實體有多列，切分要依群組。
-- 統計基於抽樣時，報告的「來源」段會寫明；抽樣比例低時，罕見類別與極端值可能沒被看到。
+- `possible_leak`: one column alone predicts the target almost perfectly. First ask whether it is known at prediction time; columns whose names look like an outcome, an approval, or a status after the fact are usually leakage. When a result is unreasonably good, suspect leakage before you report it (SPEC 8).
+- `duplicate_rows`: decide whether to deduplicate before the stage 4 split; otherwise the same record goes into both the training set and the test set.
+- `id_like`: do not use an identifier as a feature; when one entity has several rows, split by group.
+- When the statistics come from a sample, the Source section of the report says so; when the sampling fraction is low, rare categories and extreme values can be missed.

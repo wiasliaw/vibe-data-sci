@@ -1,15 +1,15 @@
-# 候選發現清單
+# Candidate findings
 
-B2 的產出。每條發現都在掃描集找到、在重現集上重現（`replicate.py`）；無法重現的發現不列入清單，只留在 `findings.json` 的 `dropped`。探索模式的發現是假設，不是結論；結論要經由入口 A 的流程在確認集上檢驗。
+Output of B2. Each finding was found in the scan set and replicated on the replication set (`replicate.py`); findings that do not replicate are not in the list, and stay only in `dropped` of `findings.json`. Findings of exploration mode are hypotheses, not conclusions; a conclusion needs a test on the confirmation set through an entry A flow.
 
-## 發現
+## Findings
 
 {{findings_table}}
 
-## 每條發現的決策價值
+## Decision value of each finding
 
 {{decision_value}}
 
-## 掃描範圍與多重比較
+## Scan scope and multiple comparisons
 
 {{scan_summary}}

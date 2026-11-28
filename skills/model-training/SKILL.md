@@ -3,31 +3,39 @@ name: model-training
 description: Train and compare models for a vibe-data-sci flow in stage 6 - baselines first, cross-validated rounds that change one thing at a time, checkpoints and resume, a progress file, stop conditions, and long runs in the background. Also splits and seals the test set in stage 4 and runs the smoke test before any full run. Use for any training, splitting, or memory-trial question in a vibe-data-sci project.
 ---
 
-# 模型訓練
+# Model training
 
-共用規則適用所有模型類型。依路徑讀附檔：表格樹模型 `tabular.md`；神經網路 `neural.md`；時間序列 `timeseries.md`；影像 `vision.md`；文字 `text.md`。
+The shared rules apply to every model type. Read the companion file for the route: tabular tree models `tabular.md`; neural networks `neural.md`; time series `timeseries.md`; images `vision.md`; text `text.md`.
 
-腳本在 `${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/`，用 `project_profile.md` 的專案直譯器 `<py>` 執行。`smoke_test.py`、`train.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py` 只能經由執行器：`<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> <腳本> [參數…]`（DECISIONS 136、141）。`split.py`、`split_time.py`、`find_batch_size.py`、`lag_features.py`、`gpu_monitor.py` 照舊直接執行。
+## Language
 
-## 共用規則與理由
+Write messages to the user, and the prose you add to reports and notebooks, in the language the
+user writes in. Keep fixed strings in English exactly as written in this plugin: report headings,
+`Verdict:` lines, `[TO FILL]` markers, and log line formats. `check_stage.py` and the hooks match
+them literally, so a translated heading fails the stage check. When you hand work to a subagent,
+name the user's language in the brief.
 
-- **切分一次**（階段 4，`split.py`）：測試集封存後，訓練、選模型、調參數都只用開發集。理由：用測試集做選擇，測試分數就不再是未見資料上的分數。
-- **基準先行**：第 1 輪是 `dummy`、`logreg`、`ridge` 或 `linear`。理由：沒有基準就無法判斷複雜模型是否真的有用。
-- **每輪只改一件事**，`--change` 寫明改了什麼。理由：一次改兩件事，無法知道是哪一件造成差異。
-- **防洩漏**：所有擬合參數的轉換只在 `src/pipeline.py fit` 中、只用開發集擬合；交叉驗證時若特徵擬合依賴目標（例如目標編碼），要在每折內擬合。
-- **固定種子**：`--seed` 預設 0，寫進實驗紀錄。
-- **停止條件**：達到成功標準、連續兩輪沒有改善、到達 `max_rounds`（預設 10）。訓練腳本每輪後在該次執行輸出資料夾的 `status.json` 回報；任一成立就停止建模。
-- **smoke test 先行**：`smoke_test.py` 沒通過或 `src/` 之後有修改，`train.py` 拒絕正式訓練。理由：在全量資料上除錯很浪費時間（DECISIONS 14）。
-- **失敗處理**：同一錯誤最多重試 3 次。訓練失敗時把錯誤訊息與該次執行的輸出資料夾交給 `debugger` 子代理，它回傳原因與建議修正；不得用放寬檢查的方式解決。
+The scripts are in `${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/`. Run them with the project interpreter `<py>` from `project_profile.md`. `smoke_test.py`, `train.py`, `train_torch.py`, `train_tf.py`, `finetune_torch.py`, `finetune_tf.py` and `backtest.py` run only through the executor: `<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> <script> [args…]` (DECISIONS 136, 141). `split.py`, `split_time.py`, `find_batch_size.py`, `lag_features.py` and `gpu_monitor.py` still run directly.
 
-## 實驗紀錄
+## Shared rules and reasons
 
-訓練腳本每輪在該次執行的輸出資料夾寫 `round.json`：輪次、模型、框架、參數、改變、交叉驗證分數（平均、標準差、每折）、是否基準、檢查點路徑。只有成功的執行算一輪；`run.py --flow <流程> --show` 列出所有有效的回合（DECISIONS 142）。輸出資料夾不能手動修改。
+- **Split once** (stage 4, `split.py`): after the test set is sealed, training, model selection and tuning use only the development set. Reason: once you use the test set to choose, the test score is no longer a score on unseen data.
+- **Baseline first**: round 1 is `dummy`, `logreg`, `ridge` or `linear`. Reason: without a baseline you cannot tell whether a complex model really helps.
+- **Change one thing per round**, and write what changed in `--change`. Reason: when a round changes two things, you cannot tell which one caused the difference.
+- **Prevent leakage**: every transform that fits parameters fits only in `src/pipeline.py fit`, and only on the development set. In cross-validation, when a feature fit depends on the target (for example target encoding), fit it inside each fold.
+- **Fixed seed**: `--seed` defaults to 0 and goes into the experiment record.
+- **Stop conditions**: the success criterion is met, two rounds in a row bring no improvement, or `max_rounds` (default 10) is reached. After each round the training script reports them in `status.json` in the run folder of that run; stop modeling when any one holds.
+- **Smoke test first**: when `smoke_test.py` did not pass, or `src/` changed after it, `train.py` refuses the full training. Reason: debugging on the full data wastes a lot of time (DECISIONS 14).
+- **Failure handling**: retry the same error at most 3 times. When training fails, give the error message and the run folder of that run to the `debugger` subagent; it returns the cause and a suggested fix. Do not solve it by loosening a check.
 
-## 過夜與長時間訓練
+## Experiment record
 
-- 先跑 smoke test；神經網路另用 `find_batch_size.py` 試跑一個批次確認記憶體。
-- 長時間訓練用背景 Bash（`run_in_background: true`）執行 `run.py`，不阻塞對話。執行器第一行印出輸出資料夾；訓練期間用 `/loop` 定期讀那裡的 `progress.md`，判斷繼續、提前停止或處理錯誤；背景程序結束時的通知也會喚醒你。
-- 檢查點：`train.py` 每完成一折存一次（`checkpoints/<流程>/round_<N>/fold_<k>.json`）；`train_torch.py` 與 `train_tf.py` 每個 epoch 存一次。中斷後用完全相同的參數重跑同一輪，已完成的部分會跳過。被中斷的執行 `exit_code` 不是 0，不算一輪。
-- GPU 使用量：神經網路訓練每個 epoch 寫進 `progress.md`；`gpu_monitor.py --once` 只印出目前的取樣。
-- 對話必須在訓練期間保持開啟：喚醒靠背景 Bash 的結束通知與 `/loop`，兩者都需要對話存在。不得在 `claude -p` 中執行過夜訓練（DECISIONS 55）。
+Each round, the training script writes `round.json` in the run folder of that run: round number, model, framework, parameters, change, cross-validation score (mean, standard deviation, each fold), whether it is a baseline, checkpoint path. Only a successful run counts as a round; `run.py --flow <flow> --show` lists all valid rounds (DECISIONS 142). The run folder cannot be edited by hand.
+
+## Overnight and long training
+
+- Run the smoke test first; for a neural network, also use `find_batch_size.py` for a memory trial of one batch.
+- Run long training with background Bash (`run_in_background: true`) on `run.py`, so it does not block the conversation. The executor prints the run folder on its first line; during training, use `/loop` to read the `progress.md` there at intervals and decide whether to continue, stop early or handle an error. The notification when the background process ends also wakes you.
+- Checkpoints: `train.py` saves one after each fold (`checkpoints/<flow>/round_<N>/fold_<k>.json`); `train_torch.py` and `train_tf.py` save one every epoch. After an interruption, rerun the same round with exactly the same arguments; the finished parts are skipped. An interrupted run has an `exit_code` other than 0 and does not count as a round.
+- GPU usage: neural network training writes it to `progress.md` every epoch; `gpu_monitor.py --once` prints only the current sample.
+- The conversation must stay open during training: the wake-ups come from the exit notification of background Bash and from `/loop`, and both need the conversation to exist. Do not run overnight training in `claude -p` (DECISIONS 55).

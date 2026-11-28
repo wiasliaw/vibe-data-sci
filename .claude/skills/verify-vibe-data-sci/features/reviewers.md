@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `rev-verdict`: the first line starting with `結論：` is the verdict; `check_stage.py` reads it.
+- `rev-verdict`: the first line starting with `Verdict:` is the verdict; `check_stage.py` reads it.
 - `rev-owner`: Write or Edit of a verdict file by anyone else is blocked; shell commands may only read it.
 - `rev-fresh`: a verdict older than the files it reviewed does not count.
 

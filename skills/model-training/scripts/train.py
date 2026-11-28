@@ -272,7 +272,7 @@ def run(a) -> dict:
     project = start(a)
     brief = state.read_brief(project, a.flow) or {}
     for k in ("target", "task_type", "metric", "success_threshold"):
-        if brief.get(k) in (None, "") or "待填" in str(brief.get(k)):
+        if brief.get(k) in (None, "") or "TO FILL" in str(brief.get(k)):
             raise Refused(f"task_brief.md lacks {k}; finish stage 0 first")
     if a.smoke:  # smoke_test.py passes its temporary features file
         feats = Path(a.features)

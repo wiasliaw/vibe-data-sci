@@ -1,40 +1,40 @@
-# 任務說明
+# Task brief
 
-階段 0 的產出。目標、評估指標、成功標準、限制四項齊全，使用者確認後才進入階段 1。文末的機器可讀區塊由腳本讀取（`split.py`、`train.py`、`evaluate_holdout.py`），內容必須與上面的文字一致。
+Output of stage 0. All four items (goal, evaluation metric, success criterion, constraints) must be complete, and stage 1 starts only after the user confirms. Scripts read the machine-readable block at the end (`split.py`, `train.py`, `evaluate_holdout.py`); its content must match the text above.
 
-## 目標
+## Goal
 
-（待填）要回答什麼問題、結果給誰用、用來做什麼決策。
+[TO FILL] What question to answer, who uses the result, and which decision it is for.
 
-## 評估指標
+## Evaluation metric
 
-（待填）用哪個指標、為什麼這個指標對應上面的決策。
+[TO FILL] Which metric, and why this metric fits the decision above.
 
-## 成功標準
+## Success criterion
 
-（待填）指標達到多少算成功；與什麼基準比較。
+[TO FILL] What metric value counts as success; what it is compared against.
 
-## 限制
+## Constraints
 
-（待填）資料範圍、時間、可用欄位、不能使用的資訊、運算資源。沒有限制時寫「無」。
+[TO FILL] Data scope, time, available columns, information that must not be used, compute resources. Write `none` when there are no constraints.
 
-## 建模輪數上限
+## Maximum modeling rounds
 
-預設 10 輪（DECISIONS 43）。使用者另有指定時改寫這一段與機器可讀區塊的 `max_rounds`。
+The default is 10 rounds (DECISIONS 43). When the user gives another limit, rewrite this section and `max_rounds` in the machine-readable block.
 
-## 機器可讀區塊
+## Machine-readable block
 
 <!-- vds-brief:begin -->
 ```json
 {
-  "goal": "（待填）",
-  "task_type": "（待填：binary、multiclass、regression、analysis 或 forecast）",
-  "target": "（待填：目標欄位；analysis 可為 null）",
+  "goal": "[TO FILL]",
+  "task_type": "[TO FILL: binary, multiclass, regression, analysis or forecast]",
+  "target": "[TO FILL: target column; can be null for analysis]",
   "positive_class": null,
-  "metric": "（待填：roc_auc、f1_macro、accuracy、recall、precision、rmse、mae、r2 之一；analysis 為 null）",
-  "direction": "（待填：max 或 min）",
-  "success_threshold": "（待填：數字）",
-  "constraints": ["（待填）"],
+  "metric": "[TO FILL: one of roc_auc, f1_macro, accuracy, recall, precision, rmse, mae, r2; null for analysis]",
+  "direction": "[TO FILL: max or min]",
+  "success_threshold": "[TO FILL: number]",
+  "constraints": ["[TO FILL]"],
   "max_rounds": 10,
   "additional_metrics": [],
   "estimate": null,

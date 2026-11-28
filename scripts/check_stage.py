@@ -138,7 +138,7 @@ def snapshot_with_source_record(ctx: Ctx) -> list[str]:
 
 # ---------------------------------------------------------------- stage 2: understand
 
-TODO_MARK = "（待填）"
+TODO_MARK = "[TO FILL]"
 
 
 @rule("2", "B2")
@@ -161,9 +161,9 @@ def profile_report_complete(ctx: Ctx) -> list[str]:
         profiled.add(Path(prof.get("input", "")).name)
         if TODO_MARK in text:
             out.append(f"{a} still has {text.count(TODO_MARK)} {TODO_MARK} sections; fill what a row is and what each column means")
-        if "## 疑點清單" not in text:
-            out.append(f"{a} has no 疑點清單 section")
-        sus_part = text.split("## 疑點清單", 1)[-1]
+        if "## Suspicions" not in text:
+            out.append(f"{a} has no Suspicions section")
+        sus_part = text.split("## Suspicions", 1)[-1]
         dropped = [x["id"] for x in prof.get("suspicions", []) if f"| {x['id']} |" not in sus_part]
         if dropped:
             out.append(f"{a} dropped suspicions found by profile.py: {', '.join(dropped)}; keep every one and say how it is handled")
@@ -181,7 +181,7 @@ TASK_TYPES = {"binary", "multiclass", "regression", "analysis", "forecast"}
 METRICS = {"roc_auc", "f1_macro", "accuracy", "recall", "precision", "rmse", "mae", "r2"}
 ROUTE_FOR_TASK = {"analysis": {"analysis"}, "forecast": {"timeseries"},
                   "binary": {"tabular", "image", "text"}, "multiclass": {"tabular", "image", "text"}, "regression": {"tabular", "image", "text"}}
-VERDICT_PASS = "結論：通過"
+VERDICT_PASS = "Verdict: pass"
 
 
 def flow_report(ctx: Ctx, name: str) -> Path:
@@ -236,7 +236,7 @@ def verdict(p: Path) -> str | None:
     if not p.exists():
         return None
     for line in p.read_text(encoding="utf-8").splitlines():
-        if line.strip().startswith("結論："):
+        if line.strip().startswith("Verdict:"):
             return line.strip()
     return None
 
@@ -257,10 +257,10 @@ def brief_complete(ctx: Ctx) -> list[str]:
     tt = b.get("task_type")
     if tt not in TASK_TYPES:
         out.append(f"task_type must be one of {sorted(TASK_TYPES)}")
-    if not b.get("goal") or TODO_MARK in str(b.get("goal")) or "待填" in str(b.get("goal")):
+    if not b.get("goal") or TODO_MARK in str(b.get("goal")) or "TO FILL" in str(b.get("goal")):
         out.append("goal is empty")
-    if not isinstance(b.get("constraints"), list) or not b["constraints"] or any("待填" in str(c) for c in b["constraints"]):
-        out.append("constraints must be a non-empty list (write [\"無\"] when there are none)")
+    if not isinstance(b.get("constraints"), list) or not b["constraints"] or any("TO FILL" in str(c) for c in b["constraints"]):
+        out.append("constraints must be a non-empty list (write [\"none\"] when there are none)")
     mr = b.get("max_rounds")
     if not isinstance(mr, int) or mr < 1:
         out.append("max_rounds must be a positive integer (default 10)")
@@ -273,13 +273,13 @@ def brief_complete(ctx: Ctx) -> list[str]:
             float(b.get("success_threshold"))
         except (TypeError, ValueError):
             out.append("success_threshold must be a number")
-        if not b.get("target") or "待填" in str(b.get("target")):
+        if not b.get("target") or "TO FILL" in str(b.get("target")):
             out.append("target is empty")
     elif ctx.flow.get("parent"):
         # DECISIONS 134: an analysis flow from entry B recomputes one named estimate on the confirmation set.
-        if not b.get("target") or "待填" in str(b.get("target")):
+        if not b.get("target") or "TO FILL" in str(b.get("target")):
             out.append("target is empty (an analysis flow from an exploration splits on it)")
-        if not b.get("estimate") or "待填" in str(b.get("estimate")):
+        if not b.get("estimate") or "TO FILL" in str(b.get("estimate")):
             out.append("estimate is empty: name the estimate src/analyze.py reports and the confirmation set must confirm")
         if b.get("direction") not in ("max", "min"):
             out.append("direction must be max or min")
@@ -424,7 +424,7 @@ def evaluated_once_and_reviewed(ctx: Ctx) -> list[str]:
         if len(done) != 1 or len([r for r in mine if r.get("status") == "started"]) != 1:
             out.append(f"expected exactly one evaluate_holdout.py run for {ctx.flow_id}, found {len(done)}")
         elif done[0].get("status") != "ok":
-            out.append("the only evaluation failed; stop and let the user decide (new data, or a new split marked contaminated)")
+            out.append("the only evaluation failed; stop and let the user decide (obtain new data, or re-split and mark the test set as contaminated in the report)")
         elif rep.exists():
             v = done[0].get("value")
             text = rep.read_text(encoding="utf-8")
@@ -483,7 +483,7 @@ def scope_defined(ctx: Ctx) -> list[str]:
         out.append(f"register {p.name} with state.py add-artifact in B1")
     out += unfilled(p, p.name)
     sc = state.read_block(p, "vds-scope")
-    if not sc or not sc.get("outcome") or "待填" in str(sc.get("outcome")):
+    if not sc or not sc.get("outcome") or "TO FILL" in str(sc.get("outcome")):
         out.append(f"{p.name} has no machine-readable outcome (<!-- vds-scope:begin --> ... <!-- vds-scope:end -->)")
     if not (ctx.project / "known_facts.md").exists():
         out.append("known_facts.md is missing in the project root; copy it from the data-exploration skill's reference/")
@@ -535,10 +535,10 @@ def picks_recorded(ctx: Ctx) -> list[str]:
     import datetime as dt
     out = []
     kids = [f for f in ctx.data["flows"].values() if f.get("parent") == ctx.flow_id]
-    none_picked = any(str(d.get("text", "")).startswith("未挑選") for d in ctx.flow.get("decisions", []))
+    none_picked = any(str(d.get("text", "")).startswith("None picked") for d in ctx.flow.get("decisions", []))
     if not kids and not none_picked:
         out.append("no entry A flow has this flow as parent; create one per picked finding (state.py new-flow --entry A --parent ...), "
-                   "or record `state.py note --text \"未挑選：<理由>\"`")
+                   "or record `state.py note --text \"None picked: <reason>\"`")
     kf = ctx.project / "known_facts.md"
     entered = state.stage_entered_at(ctx.flow)
     if not kf.exists():

@@ -266,22 +266,22 @@ def render(profile: dict, template: str) -> str:
     hw, env = profile["hardware"], profile["python"]
     fw = env.get("frameworks", {})
     gpu_lines = "\n".join(
-        f"- {g['vendor']} {g['model']}，記憶體 {g.get('memory_gb')} GB（{g['memory_kind']}）" + ("，未經實機驗證" if g.get("verified") is False else "")
-        for g in hw["gpus"]) or "- 沒有偵測到 GPU"
+        f"- {g['vendor']} {g['model']}, memory {g.get('memory_gb')} GB ({g['memory_kind']})" + (", not verified on real hardware" if g.get("verified") is False else "")
+        for g in hw["gpus"]) or "- No GPU detected"
     def fw_line(name):
         f = fw.get(name, {})
         if not f.get("available"):
-            return f"- {name}：無法使用（{f.get('error', '未安裝')}）"
-        extra = "，未經實機驗證" if f.get("verified") is False else ""
+            return f"- {name}: unavailable ({f.get('error', 'not installed')})"
+        extra = ", not verified on real hardware" if f.get("verified") is False else ""
         if f.get("gpu_matches_cpu") is False:
-            extra += f"；GPU 的計算結果與 CPU 不一致（最大差 {f.get('gpu_cpu_max_abs_diff'):.3g}），訓練改用 CPU"
-        return f"- {name} {f.get('version')}：後端 `{f['backend']}`{extra}"
+            extra += f"; GPU results do not match CPU results (max difference {f.get('gpu_cpu_max_abs_diff'):.3g}), so training uses CPU"
+        return f"- {name} {f.get('version')}: backend `{f['backend']}`{extra}"
     summary = template
     for k, v in {
         "{{os}}": hw["os"], "{{arch}}": hw["arch"],
-        "{{cpu}}": f"{hw['cpu']['model']}，{hw['cpu']['cores_physical'] or '?'} 實體核心 / {hw['cpu']['cores_logical']} 邏輯核心",
+        "{{cpu}}": f"{hw['cpu']['model']}, {hw['cpu']['cores_physical'] or '?'} physical cores / {hw['cpu']['cores_logical']} logical cores",
         "{{memory}}": f"{hw['memory_gb']} GB", "{{disk}}": f"{hw['disk_free_gb']} GB",
-        "{{gpus}}": gpu_lines, "{{python}}": f"`{env.get('executable')}`（Python {env.get('version')}，{env.get('package_manager')}）",
+        "{{gpus}}": gpu_lines, "{{python}}": f"`{env.get('executable')}` (Python {env.get('version')}, {env.get('package_manager')})",
         "{{frameworks}}": fw_line("torch") + "\n" + fw_line("tensorflow"),
         "{{budget}}": f"{profile['data_memory_budget_mb']} MB",
         "{{probed_at}}": profile["probed_at"],

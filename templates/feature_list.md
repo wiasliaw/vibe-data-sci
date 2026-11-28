@@ -1,19 +1,19 @@
-# 特徵清單
+# Feature list
 
-階段 5 的產出。每個進入模型的特徵一列。「洩漏檢查」寫明這個特徵在預測當下是否已知、是否由目標衍生。被排除的欄位列在第二張表，寫明理由。
+Output of stage 5. One row per feature that goes into the model. "Leakage check" states whether the feature is known at prediction time and whether it is derived from the target. Excluded columns go in the second table, with the reason.
 
-## 使用的特徵
+## Features used
 
-| 特徵 | 來源欄位 | 轉換 | 理由 | 洩漏檢查 |
+| Feature | Source column | Transform | Reason | Leakage check |
 |---|---|---|---|---|
-| （待填） | | | | |
+| [TO FILL] | | | | |
 
-## 排除的欄位
+## Excluded columns
 
-| 欄位 | 理由 |
+| Column | Reason |
 |---|---|
-| （待填） | |
+| [TO FILL] | |
 
-## 擬合方式
+## Fitting
 
-（待填）哪些轉換需要擬合參數（補值、標準化、編碼），參數只用訓練集擬合，存在哪裡。
+[TO FILL] Which transforms need fitted parameters (imputation, standardization, encoding); the parameters are fitted on the training set only; where they are stored.

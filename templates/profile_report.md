@@ -1,35 +1,35 @@
-# 資料概況：{{name}}
+# Data profile: {{name}}
 
-本報告由 `profile.py` 起草，標示「待填」的段落由 data-profiler 補上。階段 2 的檢查要求：沒有待填的段落；程式找到的每個疑點編號都留在疑點清單中。
+`profile.py` drafts this report, and data-profiler fills in the sections marked "TO FILL". The stage 2 check requires: no section left to fill; every suspicion id the script found stays in the suspicion list.
 
-## 來源
+## Source
 
 {{source}}
 
-規模：{{rows}} 列、{{columns}} 欄；完全重複的列：{{duplicates}}。
+Size: {{rows}} rows, {{columns}} columns; fully duplicated rows: {{duplicates}}.
 
-## 每列代表什麼
+## What a row represents
 
-（待填）一列是什麼單位（一位病人、一筆訂單、一天）、同一個實體是否可能有多列、資料涵蓋的時間範圍。
+[TO FILL] The unit of one row (one patient, one order, one day), whether the same entity can have several rows, and the time range the data covers.
 
-## 欄位
+## Columns
 
-| 欄位 | 類型 | 缺失 | 不同值 | 摘要 | 意義 |
+| Column | Type | Missing | Distinct | Summary | Meaning |
 |---|---|---|---|---|---|
 {{column_table}}
 
-## 與目標的關係
+## Relation to the target
 
 {{target_section}}
 
-## 疑點清單
+## Suspicions
 
-| 編號 | 類型 | 欄位 | 證據 | 建議處理 |
+| ID | Kind | Column | Evidence | Suggested handling |
 |---|---|---|---|---|
 {{suspicion_table}}
 
-data-profiler 補充的疑點接在表格後面，編號從 A01 開始。
+Suspicions that data-profiler adds go after the table, numbered from A01.
 
-## 給使用者確認的事項
+## Items for the user to confirm
 
-（待填）列出需要使用者決定的處理方式，每項一句。
+[TO FILL] List the handling choices the user must decide, one sentence each.

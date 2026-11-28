@@ -1,21 +1,21 @@
-# 已知事項
+# Known facts
 
-使用者已經知道的事。探索掃描的發現與這裡的事項相同時，不列入候選清單；B3 挑選或淘汰發現的理由，也接在這裡。
+Things the user already knows. When a finding of the exploration scan is the same as a fact here, it does not go on the candidate list; the reasons for picking or dropping findings in B3 are also appended here.
 
-這是格式範本。B1 開始時複製到專案根目錄的 `known_facts.md`，之後只改專案裡的那一份（外掛目錄在執行期間是唯讀的）。
+This is a format template. At the start of B1, copy it to `known_facts.md` in the project root, and after that edit only the copy in the project (the plugin folder is read-only while it runs).
 
-## 使用者原本就知道的事
+## Facts the user already knows
 
-每條一行：`- <事實>（來源：<使用者原話或文件>，<日期>）`
+One line each: `- <fact> (source: <the user's own words or a document>, <date>)`
 
-- （例）週末訂單比平日多（來源：使用者在 B1 的說明，2026-11-26）
+- (example) Weekends have more orders than weekdays (source: the user's description in B1, 2026-11-26)
 
-## 挑選與淘汰紀錄
+## Pick and drop log
 
-每次 B3 之後新增一段：
+After each B3, add a block:
 
 ```
-### <日期> 探索流程 <流程編號>
-- 挑選 F03：<發現一句話>。理由：<使用者原話>。建立流程 <子流程編號>。
-- 淘汰 F05：<發現一句話>。理由：<使用者原話>。之後同類發現視為已知。
+### <date> exploration flow <flow id>
+- Picked F03: <the finding in one sentence>. Reason: <the user's own words>. Created flow <child flow id>.
+- Dropped F05: <the finding in one sentence>. Reason: <the user's own words>. Similar findings count as known from now on.
 ```

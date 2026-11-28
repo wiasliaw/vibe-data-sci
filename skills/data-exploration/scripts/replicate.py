@@ -12,7 +12,7 @@ Candidates that do not replicate are kept only in findings.json `dropped`, with
 the reason; they never reach the findings list (SPEC 6 risk 1).
 
 Writes reports/<flow>/findings.json and drafts reports/<flow>/findings.md from
-templates/findings.md; the decision value of each finding is left as （待填）
+templates/findings.md; the decision value of each finding is left as [TO FILL]
 for the agent and the finding-reviewer.
 
 Usage: replicate.py --flow ID [--project DIR]
@@ -60,18 +60,18 @@ def run(a, project: Path) -> dict:
     rp = project / "reports" / a.flow
     (rp / "findings.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
     tpl = (scan.PLUGIN_ROOT / "templates/findings.md").read_text(encoding="utf-8")
-    rows = ["| 編號 | 種類 | 發現 | 掃描集效果（q） | 重現集效果（q） | 可信程度 |", "|---|---|---|---|---|---|"]
+    rows = ["| ID | Kind | Finding | Scan set effect (q) | Replication set effect (q) | Confidence |", "|---|---|---|---|---|---|"]
     for k in kept:
         e = abs(k["replicate"]["effect"])
-        trust = "高" if k["replicate"]["q"] < 0.001 and e >= abs(k["scan"]["effect"]) * 0.8 else "中"
-        rows.append(f"| {k['id']} | {k['definition']['kind']} | {k['description']} | {k['scan']['effect']:+.3f}（{k['scan']['q']:.2g}） | "
-                    f"{k['replicate']['effect']:+.3f}（{k['replicate']['q']:.2g}） | {trust} |")
+        trust = "high" if k["replicate"]["q"] < 0.001 and e >= abs(k["scan"]["effect"]) * 0.8 else "medium"
+        rows.append(f"| {k['id']} | {k['definition']['kind']} | {k['description']} | {k['scan']['effect']:+.3f} ({k['scan']['q']:.2g}) | "
+                    f"{k['replicate']['effect']:+.3f} ({k['replicate']['q']:.2g}) | {trust} |")
     if not kept:
-        rows.append("| - | - | 沒有發現在重現集上重現 | - | - | - |")
-    value = "\n".join(f"- {k['id']}：（待填）這會改變什麼決策；是否為已知事項或資料製程造成的假象。" for k in kept) or "沒有可列入的發現。"
-    summary = (f"掃描集上做了 {json.loads(cp.read_text())['tests']} 個檢定，以 Benjamini-Hochberg 控制偽發現率（q < {scan.Q_MAX}），"
-               f"得到 {len(cands)} 個候選；在重現集（{len(rep)} 列）上重現 {len(kept)} 個，淘汰 {len(dropped)} 個（理由見 `findings.json` 的 `dropped`）。"
-               "確認集沒有被讀取。")
+        rows.append("| - | - | No finding replicated on the replication set | - | - | - |")
+    value = "\n".join(f"- {k['id']}: [TO FILL] what decision this changes; whether it is a known fact or an artifact of how the data was produced." for k in kept) or "No finding to list."
+    summary = (f"The scan ran {json.loads(cp.read_text())['tests']} tests on the scan set, with the false discovery rate controlled by Benjamini-Hochberg (q < {scan.Q_MAX}), "
+               f"which gave {len(cands)} candidates; on the replication set ({len(rep)} rows) {len(kept)} replicated and {len(dropped)} were dropped (reasons in `dropped` of `findings.json`). "
+               "The confirmation set was not read.")
     (rp / "findings.md").write_text(tpl.replace("{{findings_table}}", "\n".join(rows)).replace("{{decision_value}}", value)
                                     .replace("{{scan_summary}}", summary), encoding="utf-8")
     return {"replicated": [f"{k['id']} {k['description']}" for k in kept], "dropped": [f"{d['id']}: {'; '.join(d['dropped_because'])}" for d in dropped],

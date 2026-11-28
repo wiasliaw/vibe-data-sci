@@ -1,29 +1,29 @@
-# 長文字：微調預訓練模型
+# Long text: fine-tune a pretrained model
 
-路徑 `text`。只微調預訓練模型（DECISIONS 7）。
+Route `text`. Only fine-tune pretrained models (DECISIONS 7).
 
-## 資料
+## Data
 
-- 階段 2 跑 `profile_media.py --kind text`：字數分布、空白文字、類別比例、每個群組的筆數、重複文字。
-- 同一來源（作者、網域、討論串）的文字常有固定格式或簽名，會讓模型學到來源而不是內容。資料有來源欄位時，任務說明的 `group_column` 必須設成它，依群組切分；只有在確認沒有來源欄位時才隨機切分，並在任務說明的限制段寫明。
-- 文字裡若含有答案（例如標題或標籤字樣），屬於洩漏，在管線中移除並記錄。
+- In stage 2, run `profile_media.py --kind text`: word count distribution, blank texts, class shares, rows per group, duplicate texts.
+- Texts from the same source (author, domain, thread) often have a fixed format or signature, which makes the model learn the source instead of the content. When the data has a source column, `group_column` in the task brief must be set to it, and the split is by group; split at random only after you confirm that there is no source column, and write this in the constraints section of the task brief.
+- When the text contains the answer (for example a title or label words), it is leakage: remove it in the pipeline and record it.
 
-## 預訓練模型的選擇
+## Choice of pretrained model
 
-| 框架 | `model` | 說明 |
+| Framework | `model` | Notes |
 |---|---|---|
-| PyTorch | Hugging Face 模型 ID，例如 `google/bert_uncased_L-2_H-128_A-2`（小）、`distilbert-base-uncased` | Transformers 的 `AutoModelForSequenceClassification` |
-| TensorFlow | KerasHub preset，例如 `bert_tiny_en_uncased`、`distil_bert_base_en_uncased` | Transformers v5 已沒有 TensorFlow（DECISIONS 37） |
+| PyTorch | Hugging Face model ID, for example `google/bert_uncased_L-2_H-128_A-2` (small), `distilbert-base-uncased` | `AutoModelForSequenceClassification` from Transformers |
+| TensorFlow | KerasHub preset, for example `bert_tiny_en_uncased`, `distil_bert_base_en_uncased` | Transformers v5 no longer has TensorFlow (DECISIONS 37) |
 
-## 長度與截斷
+## Length and truncation
 
-- `max_length` 依 `profile_media.py` 的長度分布選，並在實驗紀錄與報告寫明截斷長度與被截斷的比例（`finetune_torch.py` 會計算 `share_truncated`）。理由：截斷掉的內容模型看不到，比例太高時結論要打折。
-- 長文的重點常在開頭；需要尾段時，在管線中把開頭與結尾接起來，並記錄做法。
+- Choose `max_length` from the length distribution of `profile_media.py`, and state the truncation length and the share of truncated texts in the experiment record and in the report (`finetune_torch.py` computes `share_truncated`). Reason: the model cannot see the truncated content, so when the share is high, the conclusion must be weaker.
+- The key content of a long text is often at the start; when you need the end, join the start and the end in the pipeline, and record how.
 
-## 微調
+## Fine-tuning
 
-與 `vision.md` 相同的指令，設定用 `modality: text`、`text_column`、`max_length`。第 1 輪是 `train.py --model dummy`。PyTorch 在 MPS 上訓練；TensorFlow 目前用 CPU（DECISIONS 111）。
+The same commands as in `vision.md`; the config uses `modality: text`, `text_column`, `max_length`. Round 1 is `train.py --model dummy`. PyTorch trains on MPS; TensorFlow uses the CPU for now (DECISIONS 111).
 
 ## `src/predict.py`
 
-特徵檔保留文字欄與目標欄；`predict.py` 呼叫 `model.predict(X)`，`X` 含文字欄；載入前把 `${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts` 加入 `sys.path`。
+The feature file keeps the text column and the target column; `predict.py` calls `model.predict(X)`, where `X` contains the text column; before loading, add `${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts` to `sys.path`.

@@ -1,35 +1,35 @@
-# 階段 3：分流
+# Stage 3: Routing
 
-**輸入**：任務說明、資料概況。**產出**：狀態檔中的路徑。**審核點**：否。
+**Input**: task brief, data profile. **Output**: the route in the state file. **Review point**: no.
 
-## 五條路徑
+## Five routes
 
-| 路徑 | 何時用 | 之後讀 |
+| Route | When to use | Read next |
 |---|---|---|
-| `analysis` | `task_type` 為 `analysis`：計算與比較，不建模 | 跳過階段 4、6；階段 5 做清洗與計算。入口 B 的子流程只跳過階段 6 |
-| `tabular` | 表格資料的分類或迴歸 | model-training 的 `tabular.md`；神經網路另讀 `neural.md` |
-| `timeseries` | `task_type` 為 `forecast` | model-training 的 `timeseries.md` |
-| `image` | 輸入是影像，限微調預訓練模型 | model-training 的 `vision.md` |
-| `text` | 輸入是長文字，限微調預訓練模型 | model-training 的 `text.md` |
+| `analysis` | `task_type` is `analysis`: computation and comparison, no modeling | Skip stages 4 and 6; stage 5 does the cleaning and computation. A child flow from entry B skips only stage 6 |
+| `tabular` | Classification or regression on tabular data | `tabular.md` of model-training; for neural networks, also `neural.md` |
+| `timeseries` | `task_type` is `forecast` | `timeseries.md` of model-training |
+| `image` | The input is images; fine-tuning of a pretrained model only | `vision.md` of model-training |
+| `text` | The input is long text; fine-tuning of a pretrained model only | `text.md` of model-training |
 
 ```sh
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py set-route --flow <流程> --route <路徑>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py set-route --flow <flow> --route <route>
 ```
 
-影像與文字只做預訓練模型的微調，不從零設計架構（DECISIONS 7）。
+For images and text, only fine-tune a pretrained model; do not design an architecture from scratch (DECISIONS 7).
 
-## 各路徑在階段 4 到 6 的差異
+## Differences between routes in stages 4 to 6
 
-| 路徑 | 階段 4 | 階段 5 | 階段 6 |
+| Route | Stage 4 | Stage 5 | Stage 6 |
 |---|---|---|---|
-| `analysis` | 跳過；入口 B 的子流程用 `split.py --from-parent` | 清洗與計算，結果寫 `analysis.md`；入口 B 的子流程另寫 `src/analyze.py` | 跳過 |
-| `tabular` | `split.py`（分層、隨機或依群組） | 數值特徵、洩漏審查 | `train.py`；神經網路 `train_torch.py`、`train_tf.py` |
-| `timeseries` | `split_time.py`（測試期在最後） | `lag_features.py` 的滯後至少一個預測範圍 | `backtest.py`，基準 `naive` 與 `seasonal_naive` |
-| `image` | `split.py --method group`（依來源） | 整理清單，保留路徑欄 | `finetune_torch.py` 或 `finetune_tf.py` |
-| `text` | `split.py --method group`（依來源） | 整理文字，保留文字欄 | `finetune_torch.py` 或 `finetune_tf.py`，寫明截斷長度 |
+| `analysis` | Skipped; a child flow from entry B uses `split.py --from-parent` | Cleaning and computation, results in `analysis.md`; a child flow from entry B also writes `src/analyze.py` | Skipped |
+| `tabular` | `split.py` (stratified, random or by group) | Numeric features, leakage review | `train.py`; neural networks: `train_torch.py`, `train_tf.py` |
+| `timeseries` | `split_time.py` (test period at the end) | Lags from `lag_features.py` of at least one forecast horizon | `backtest.py`, baselines `naive` and `seasonal_naive` |
+| `image` | `split.py --method group` (by source) | Build the file list, keep the path column | `finetune_torch.py` or `finetune_tf.py` |
+| `text` | `split.py --method group` (by source) | Prepare the text, keep the text column | `finetune_torch.py` or `finetune_tf.py`, state the truncation length |
 
-任務說明有 `group_column` 時，階段 4 必須依群組切分；`forecast` 必須依時間切分。階段 6 的第 1 輪：`tabular`、`image`、`text` 是 `train.py` 的基準（影像與文字用 `dummy`）；`timeseries` 是 `naive` 或 `seasonal_naive`。
+When the task brief has `group_column`, stage 4 must split by group; `forecast` must split by time. Round 1 of stage 6: for `tabular`, `image` and `text` it is the `train.py` baseline (`dummy` for images and text); for `timeseries` it is `naive` or `seasonal_naive`.
 
-## 檢查（`route_chosen`）
+## Check (`route_chosen`)
 
-路徑是五者之一，且符合 `task_type`：`analysis` 只能走 `analysis`；`forecast` 只能走 `timeseries`；分類與迴歸走 `tabular`、`image` 或 `text`。
+The route is one of the five, and matches `task_type`: `analysis` can take only `analysis`; `forecast` can take only `timeseries`; classification and regression take `tabular`, `image` or `text`.

@@ -13,7 +13,7 @@ perfectly as a possible leak.
 Writes:
   reports/profile_<name>.json   every number above, plus the suspicion list
   reports/profile_<name>.md     the report from templates/profile_report.md;
-                                sections marked （待填） are for the data-profiler
+                                sections marked [TO FILL] are for the data-profiler
                                 agent to fill: what a row is, what each column means
 
 Usage: profile.py --input FILE [--name NAME] [--target COL] [--max-rows N] [--project DIR]
@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
-TODO = "（待填）"
+TODO = "[TO FILL]"
 OUTLIER_IQR = 3.0      # long tail: reported once for all such columns
 EXTREME_IQR = 10.0     # likely entry errors: one suspicion per column
 LEAK_AUC = 0.97
@@ -84,16 +84,16 @@ def profile(df: pd.DataFrame, target: str | None) -> dict:
     long_tail: list[str] = []
     dup = int(df.duplicated().sum())
     if dup:
-        flag("duplicate_rows", None, f"{dup} 列與其他列完全相同（佔 {dup / n:.1%}）",
-             "確認是否為重複匯出；去重要在切分測試集之前決定，否則同一筆資料會同時出現在訓練集與測試集")
+        flag("duplicate_rows", None, f"{dup} rows are exact copies of other rows ({dup / n:.1%} of all rows)",
+             "check whether this is a repeated export; decide on deduplication before the test set is split, or the same record ends up in both the training set and the test set")
     for c in df.columns:
         s = df[c]
         info: dict = {"dtype": str(s.dtype), "missing": int(s.isna().sum()), "missing_pct": round(float(s.isna().mean()) * 100, 2),
                       "distinct": int(s.nunique(dropna=True))}
         if info["missing"]:
-            flag("missing", c, f"{info['missing']} 個缺失值（{info['missing_pct']}%）", "決定補值或刪除；補值只能用訓練集擬合")
+            flag("missing", c, f"{info['missing']} missing values ({info['missing_pct']}%)", "decide whether to impute or drop; fit the imputation on the training set only")
         if info["distinct"] <= 1:
-            flag("constant", c, "只有一個值", "建模前移除")
+            flag("constant", c, "only one value", "remove before modeling")
         num = pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
         if num:
             x = s.astype(float)
@@ -108,13 +108,13 @@ def profile(df: pd.DataFrame, target: str | None) -> dict:
                 ext = x[(x < elo) | (x > ehi)]
                 info["extreme_outliers"] = int(len(ext))
                 if len(ext):
-                    flag("outliers", c, f"{len(ext)} 個值超出四分位距 {EXTREME_IQR:g} 倍（範圍 {elo:.4g} 到 {ehi:.4g}），例如 {', '.join(f'{v:.4g}' for v in ext.head(3))}",
-                         "多半是錄入或單位錯誤；確認後修正或設為缺失，規則寫進清洗管線")
+                    flag("outliers", c, f"{len(ext)} values beyond {EXTREME_IQR:g} times the interquartile range (range {elo:.4g} to {ehi:.4g}), for example {', '.join(f'{v:.4g}' for v in ext.head(3))}",
+                         "most likely entry or unit errors; after checking, correct them or set them to missing, and write the rule into the cleaning pipeline")
                 elif info["outliers"]:
-                    long_tail.append(f"`{c}`（{info['outliers']} 個）")
+                    long_tail.append(f"`{c}` ({info['outliers']})")
             if info["distinct"] > 0.95 * n and pd.api.types.is_integer_dtype(s):
                 info["kind"] = "id-like"
-                flag("id_like", c, f"整數欄位有 {info['distinct']} 個不同值，接近列數", "多半是識別碼；不要當特徵，若代表群組則用於依群組切分")
+                flag("id_like", c, f"integer column with {info['distinct']} distinct values, close to the row count", "most likely an identifier; do not use it as a feature; if it marks a group, use it for a group split")
         else:
             st = s.dropna().astype(str)
             info["kind"] = "text" if st.str.len().mean() > 40 else "categorical"
@@ -122,13 +122,13 @@ def profile(df: pd.DataFrame, target: str | None) -> dict:
             share = float(parsed.notna().mean()) if len(st) else 0.0
             if len(st) and share >= TEXT_PARSE_SHARE:
                 info["kind"] = "numeric-as-text"
-                flag("numeric_as_text", c, f"{share:.0%} 的值去掉千分位逗號後是數字，但欄位存成文字，例如 {st.iloc[0]!r}",
-                     "轉成數值欄位；轉換規則寫進清洗管線")
+                flag("numeric_as_text", c, f"{share:.0%} of the values are numbers once the thousands separators are removed, but the column is stored as text, for example {st.iloc[0]!r}",
+                     "convert it to a numeric column; write the conversion rule into the cleaning pipeline")
             elif len(st) and info["kind"] == "categorical":
                 dates = pd.to_datetime(st.head(2000), errors="coerce", format="mixed")
                 if dates.notna().mean() >= TEXT_PARSE_SHARE and parsed.notna().mean() < 0.5:
                     info["kind"] = "datetime-as-text"
-                    flag("datetime_as_text", c, "多數值可以解析為日期時間，但存成文字", "轉成日期時間；有時間欄位時考慮依時間切分")
+                    flag("datetime_as_text", c, "most values parse as dates or times, but the column is stored as text", "convert it to datetime; with a time column, consider a time split")
                 if info["distinct"] <= 200:
                     groups = st.groupby(st.map(norm_variant)).agg(lambda v: sorted(set(v)))
                     clash = {k: v for k, v in groups.items() if len(v) > 1}
@@ -136,16 +136,16 @@ def profile(df: pd.DataFrame, target: str | None) -> dict:
                         rows = int(st.map(norm_variant).isin(clash).sum())
                         ex = "; ".join(f"{' / '.join(repr(x) for x in v[:4])}" for v in list(clash.values())[:3])
                         info["format_variants"] = {k: v for k, v in list(clash.items())[:20]}
-                        flag("format_inconsistent", c, f"{len(clash)} 個類別有大小寫、空白或標點不同的寫法，例如 {ex}",
-                             "統一寫法（去空白、統一大小寫、去尾端標點）後再編碼")
+                        flag("format_inconsistent", c, f"{len(clash)} categories have spellings that differ in case, whitespace or punctuation, for example {ex}",
+                             "unify the spelling (trim whitespace, unify case, remove trailing punctuation) before encoding")
                 if info["distinct"] > 0.95 * len(st) and len(st) > 50:
                     info["kind"] = "id-like"
-                    flag("id_like", c, f"文字欄位幾乎每列都不同（{info['distinct']} 個值）", "多半是識別碼或自由文字；不要直接當類別特徵")
+                    flag("id_like", c, f"text column that differs in almost every row ({info['distinct']} values)", "most likely an identifier or free text; do not use it directly as a categorical feature")
             info["top"] = {str(k): int(v) for k, v in st.value_counts().head(5).items()}
         cols[c] = info
     if long_tail:
-        flag("long_tail", None, f"{len(long_tail)} 個數值欄位有超出四分位距 {OUTLIER_IQR:g} 倍的值：" + "、".join(long_tail),
-             "多半是偏態分布的真實值；建模時考慮對數轉換或使用樹模型")
+        flag("long_tail", None, f"{len(long_tail)} numeric columns have values beyond {OUTLIER_IQR:g} times the interquartile range: " + ", ".join(long_tail),
+             "most likely real values of a skewed distribution; when modeling, consider a log transform or a tree model")
     rel = {}
     if target:
         if target not in df.columns:
@@ -156,7 +156,7 @@ def profile(df: pd.DataFrame, target: str | None) -> dict:
             shares = y.value_counts(normalize=True)
             rel["class_shares"] = {str(k): round(float(v), 4) for k, v in shares.items()}
             if len(shares) > 1 and shares.min() < MIN_CLASS_SHARE:
-                flag("class_imbalance", target, f"最小類別只佔 {shares.min():.1%}", "切分與抽樣要分層；指標避免只看 accuracy")
+                flag("class_imbalance", target, f"the smallest class is only {shares.min():.1%}", "stratify the split and the sampling; do not judge by accuracy alone")
         binary = not ynum and y.nunique() == 2
         yb = (y == y.value_counts().index[0]).to_numpy().astype(int) if binary else None
         for c in df.columns:
@@ -185,8 +185,8 @@ def profile(df: pd.DataFrame, target: str | None) -> dict:
                 rel[c] = {"score": round(score, 4), "measure": how}
                 limit = {"single-feature AUC": LEAK_AUC, "|Spearman|": LEAK_CORR, "Cramér's V": LEAK_CRAMER}.get(how)
                 if limit and score >= limit:
-                    flag("possible_leak", c, f"這個欄位單獨就幾乎完全預測 {target}（{how} = {score:.3f}）",
-                         "確認它是否在預測當下就已知；若由目標衍生或事後才產生，必須排除")
+                    flag("possible_leak", c, f"this column alone predicts {target} almost perfectly ({how} = {score:.3f})",
+                         "check whether it is known at prediction time; if it is derived from the target or produced only afterwards, it must be excluded")
     return {"rows": n, "columns": len(df.columns), "duplicate_rows": dup, "column_profiles": cols,
             "target": target, "target_relation": rel, "suspicions": sus}
 
@@ -199,31 +199,31 @@ def fmt(v) -> str:
 
 def render(p: dict, name: str, source: dict | None, sampled_from: int | None) -> str:
     tpl = (PLUGIN_ROOT / "templates/profile_report.md").read_text(encoding="utf-8")
-    src = "沒有來源紀錄（直接讀檔）" if not source else (
-        f"`{source.get('file')}`，來自 {source.get('source_type')} `{source.get('location')}`，"
-        f"取數時間 {source.get('retrieved_at')}，{source.get('rows')} 列"
-        + (f"；抽樣：{source['sampling']['method']}，比例 {source['sampling']['fraction']}，母體 {source['sampling']['population_rows']} 列" if source.get("sampling") else ""))
+    src = "no source record (file read directly)" if not source else (
+        f"`{source.get('file')}`, from {source.get('source_type')} `{source.get('location')}`, "
+        f"retrieved at {source.get('retrieved_at')}, {source.get('rows')} rows"
+        + (f"; sampling: {source['sampling']['method']}, fraction {source['sampling']['fraction']}, population {source['sampling']['population_rows']} rows" if source.get("sampling") else ""))
     if sampled_from:
-        src += f"；本報告的統計以 {p['rows']} 列的固定種子抽樣計算（全部 {sampled_from} 列）"
+        src += f"; the statistics in this report come from a fixed-seed sample of {p['rows']} rows (of {sampled_from} rows in all)"
     col_rows = []
     for c, i in p["column_profiles"].items():
         if "stats" in i:
             s = i["stats"]
-            summ = f"中位數 {fmt(s['q50'])}，範圍 {fmt(s['q0'])} 到 {fmt(s['q100'])}"
+            summ = f"median {fmt(s['q50'])}, range {fmt(s['q0'])} to {fmt(s['q100'])}"
         else:
-            summ = "最常見：" + "、".join(f"{k}（{v}）" for k, v in list(i.get("top", {}).items())[:3])
-        col_rows.append(f"| `{c}` | {i['kind']} | {i['missing']}（{i['missing_pct']}%） | {i['distinct']} | {summ} | {TODO} |")
+            summ = "most common: " + ", ".join(f"{k} ({v})" for k, v in list(i.get("top", {}).items())[:3])
+        col_rows.append(f"| `{c}` | {i['kind']} | {i['missing']} ({i['missing_pct']}%) | {i['distinct']} | {summ} | {TODO} |")
     rel = p["target_relation"]
     rel_lines = []
     if p["target"]:
         if "class_shares" in rel:
-            rel_lines.append("目標類別比例：" + "、".join(f"{k} {v:.1%}" for k, v in rel["class_shares"].items()))
+            rel_lines.append("target class shares: " + ", ".join(f"{k} {v:.1%}" for k, v in rel["class_shares"].items()))
         ranked = sorted(((c, r) for c, r in rel.items() if c != "class_shares"), key=lambda t: -t[1]["score"])
-        rel_lines += ["", "| 欄位 | 關聯 | 量度 |", "|---|---|---|"] + [f"| `{c}` | {r['score']} | {r['measure']} |" for c, r in ranked[:15]]
+        rel_lines += ["", "| Column | Relation | Measure |", "|---|---|---|"] + [f"| `{c}` | {r['score']} | {r['measure']} |" for c, r in ranked[:15]]
     else:
-        rel_lines.append("沒有指定目標欄位。")
-    sus_rows = [f"| {s['id']} | {s['kind']} | {('`' + s['column'] + '`') if s['column'] else '整個資料表'} | {s['evidence']} | {s['suggestion']} |"
-                for s in p["suspicions"]] or ["| - | - | - | 程式沒有找到疑點 | - |"]
+        rel_lines.append("No target column given.")
+    sus_rows = [f"| {s['id']} | {s['kind']} | {('`' + s['column'] + '`') if s['column'] else 'whole table'} | {s['evidence']} | {s['suggestion']} |"
+                for s in p["suspicions"]] or ["| - | - | - | the script found no suspicions | - |"]
     for k, v in {
         "{{name}}": name, "{{source}}": src, "{{rows}}": str(p["rows"]), "{{columns}}": str(p["columns"]),
         "{{duplicates}}": str(p["duplicate_rows"]), "{{column_table}}": "\n".join(col_rows),
@@ -264,7 +264,7 @@ def main() -> int:
         return 1
     print(json.dumps({"report": f"reports/profile_{name}.md", "data": f"reports/profile_{name}.json", "rows": p["rows"],
                       "columns": p["columns"], "suspicions": [f"{s['id']} {s['kind']} {s['column'] or ''}".strip() for s in p["suspicions"]],
-                      "todo": "fill every （待填） in the report: what a row is, and what each column means"}, ensure_ascii=False, indent=1))
+                      "todo": "fill every [TO FILL] in the report: what a row is, and what each column means"}, ensure_ascii=False, indent=1))
     return 0
 
 

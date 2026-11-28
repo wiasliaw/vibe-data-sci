@@ -1,49 +1,49 @@
-# 神經網路（PyTorch 與 TensorFlow）
+# Neural networks (PyTorch and TensorFlow)
 
-表格資料上的多層感知器。兩個框架的介面、設定檔、檢查點與紀錄格式相同：
+Multilayer perceptrons on tabular data. The two frameworks share the same interface, config file, checkpoints and record format:
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train_torch.py --round <N> --config experiments/<流程>/nn_round_<N>.yaml --change "<改了什麼>"
-<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train_tf.py   --round <N> --config experiments/<流程>/nn_round_<N>.yaml --change "<改了什麼>"
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train_torch.py --round <N> --config experiments/<flow>/nn_round_<N>.yaml --change "<what changed>"
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train_tf.py   --round <N> --config experiments/<flow>/nn_round_<N>.yaml --change "<what changed>"
 ```
 
-設定檔從 `${CLAUDE_PLUGIN_ROOT}/templates/nn_config.yaml` 複製，每輪只改一個值。
+Copy the config file from `${CLAUDE_PLUGIN_ROOT}/templates/nn_config.yaml`, and change only one value per round.
 
-## 與樹模型比較
+## Comparison with tree models
 
-- 神經網路不能是第 1 輪；第 1 輪是 `train.py` 的基準。
-- 至少要有一輪樹模型（`train.py --model hgb`），神經網路用同樣的 K 折，評估報告把兩者放在同一張表、同一指標上比較（SPEC 8）。理由：表格資料上神經網路常常贏不了梯度提升樹，只報神經網路會誤導。
-- 結論如實寫哪個比較好。
+- A neural network cannot be round 1; round 1 is a `train.py` baseline.
+- At least one round must be a tree model (`train.py --model hgb`), and the neural network uses the same K folds. The evaluation report compares the two in the same table on the same metric (SPEC 8). Reason: on tabular data, neural networks often fail to beat gradient boosted trees, so a report of the neural network alone misleads.
+- State truthfully in the conclusion which one is better.
 
-## 開跑前
+## Before the run
 
-1. smoke test 通過（經由執行器的 `smoke_test.py`）。
-2. 記憶體試跑：
+1. The smoke test passed (`smoke_test.py` through the executor).
+2. Memory trial:
 
    ```sh
-   <py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/find_batch_size.py --framework torch --flow <流程> --config <設定檔>
+   <py> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/find_batch_size.py --framework torch --flow <flow> --config <config file>
    ```
 
-   它先用估計值（權重、梯度、Adam 狀態加一個批次的激活值）與裝置記憶體的 `memory_fraction` 比較，超過就不實跑；沒超過才真的跑一步前向與反向。回傳 `requested_fits` 與 `max_batch`。理由：Apple Silicon 的統一記憶體不夠時，常常不是報錯而是開始換頁，整台機器變慢。訓練腳本開跑時會再做一次，批次放不下就拒絕，並回報可用的最大批次。
+   It first compares an estimate (weights, gradients, Adam state plus the activations of one batch) with the `memory_fraction` of the device memory, and does not run when the estimate is over it; only when it is not over does it really run one forward and backward step. It returns `requested_fits` and `max_batch`. Reason: when the unified memory of Apple Silicon is not enough, the usual result is not an error but swapping, and the whole machine slows down. The training scripts repeat the check when they start; when the batch does not fit, they refuse and report the largest batch that fits.
 
-## 裝置與混合精度
+## Device and mixed precision
 
-- `device: auto` 讀 `project_profile.md` 的後端：PyTorch 用 `mps`、`cuda` 或 `cpu`；TensorFlow 用 GPU（`metal` 或 `cuda`）或 CPU。CUDA 路徑有實作，未經實機驗證。
-- TensorFlow 用 GPU 之前，`train_tf.py` 先比較同一個模型在 CPU 與 GPU 上的 `predict()` 結果；不一致就改用 CPU，並在實驗紀錄寫明。理由：tensorflow 2.19.1 加 tensorflow-metal 1.2.0 在圖模式下的結果是錯的（實測最大差約 2.5，DECISIONS 111），在 GPU 上訓練的模型準確率從 0.75 降到 0.51。報告中要標明 TensorFlow 在 CPU 上訓練（SPEC 11）。
-- `mixed_precision: auto` 只在 CUDA 開啟。MPS 上預設關閉，理由是 float16 在 MPS 上的數值穩定性因運算而異；要開時設 `true` 並比較結果。
-- 早停：每折從訓練列中再切 `val_fraction` 當內部驗證集，`patience` 個 epoch 沒有改善就停。
-- 最後用全部開發集重新訓練，epoch 數是各折最佳 epoch 的中位數。
+- `device: auto` reads the backend from `project_profile.md`: PyTorch uses `mps`, `cuda` or `cpu`; TensorFlow uses the GPU (`metal` or `cuda`) or the CPU. The CUDA path is implemented but not verified on real hardware.
+- Before TensorFlow uses the GPU, `train_tf.py` first compares the `predict()` results of the same model on the CPU and the GPU; when they differ, it switches to the CPU and writes this in the experiment record. Reason: tensorflow 2.19.1 with tensorflow-metal 1.2.0 gives wrong results in graph mode (measured maximum difference about 2.5, DECISIONS 111), and the accuracy of a model trained on the GPU dropped from 0.75 to 0.51. The report must state that TensorFlow trained on the CPU (SPEC 11).
+- `mixed_precision: auto` turns mixed precision on only on CUDA. It is off by default on MPS, because the numerical stability of float16 on MPS varies by operation; to turn it on, set `true` and compare the results.
+- Early stopping: each fold splits off `val_fraction` of its training rows as an inner validation set, and stops after `patience` epochs with no improvement.
+- At the end, the model is retrained on the whole development set for the median of the best epochs of the folds.
 
-## 檢查點、續跑、進度
+## Checkpoints, resume, progress
 
-- 每個 epoch 存一次檢查點（`checkpoints/<流程>/round_<N>/fold_<k>/`），保留最近兩個 epoch 與最佳的一個。
-- 中斷後（程序被終止、對話意外結束、記憶體錯誤）用**完全相同**的指令重跑：已完成的折跳過，未完成的折從最後一個 epoch 接續。設定不同時腳本會拒絕，理由是續跑的結果必須來自同一個設定。實驗紀錄的 `resumed` 欄記錄從哪個 epoch 接續。
-- 該次執行輸出資料夾的 `progress.md` 每個 epoch 一行，含 GPU 使用量（`gpu_monitor.py`）。
-- 訓練超過幾分鐘就用背景 Bash 執行，期間用 `/loop` 定期讀那個 `progress.md`。
+- A checkpoint is saved every epoch (`checkpoints/<flow>/round_<N>/fold_<k>/`); the last two epochs and the best one are kept.
+- After an interruption (the process was killed, the conversation ended unexpectedly, an out-of-memory error), rerun **exactly the same** command: finished folds are skipped, and an unfinished fold continues from its last epoch. The script refuses when the config differs, because the resumed result must come from the same config. The `resumed` field of the experiment record records the epoch it resumed from.
+- `progress.md` in the run folder of that run gets one line per epoch, with the GPU usage (`gpu_monitor.py`).
+- When training takes more than a few minutes, run it with background Bash, and during the run use `/loop` to read that `progress.md` at intervals.
 
-## `src/predict.py` 的寫法
+## How to write `src/predict.py`
 
-模型檔是 joblib，`model` 是 `TorchTabularModel` 或 `KerasTabularModel`，有 `predict()`、`predict_proba()`、`classes_`。載入前要把外掛腳本的資料夾加入 `sys.path`，否則 joblib 找不到類別：
+The model file is joblib; `model` is a `TorchTabularModel` or a `KerasTabularModel`, with `predict()`, `predict_proba()` and `classes_`. Before loading, add the folder of the plugin scripts to `sys.path`, otherwise joblib cannot find the class:
 
 ```python
 import sys
@@ -51,4 +51,4 @@ sys.path.insert(0, "${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts")
 m = joblib.load(args.model)
 ```
 
-預測固定在 CPU 上執行，所以評估結果不依賴 GPU 後端（TensorFlow 的原因見 DECISIONS 111）。
+Prediction always runs on the CPU, so the evaluation result does not depend on the GPU backend (for the TensorFlow reason, see DECISIONS 111).

@@ -1,45 +1,45 @@
-# 階段 5：清洗與特徵
+# Stage 5: Cleaning and features
 
-**輸入**：開發集、資料概況、使用者在階段 2 的決定。**產出**：`src/pipeline.py`、`src/predict.py`、清洗紀錄、特徵清單、洩漏審查。**審核點**：否。
+**Input**: development set, data profile, the user's decisions in stage 2. **Output**: `src/pipeline.py`, `src/predict.py`, cleaning log, feature list, leakage review. **Review point**: no.
 
-## 管線的介面
+## Pipeline interface
 
-`smoke_test.py`、`train.py`、`evaluate_holdout.py` 依這個介面呼叫，名稱與參數不能改。你自己執行時一律經由執行器（主技能「執行程式」）：
-
-```
-<py> src/pipeline.py fit --input <原始格式的 parquet> --out <特徵 parquet> --state-dir <資料夾>
-<py> src/pipeline.py transform --input <沒有目標欄位的原始 parquet> --out <特徵 parquet> --state-dir <資料夾>
-<py> src/predict.py --input <沒有目標欄位的原始 parquet> --output <預測 parquet> --model <model.joblib> --state-dir <資料夾>
-```
-
-- `fit` 只用輸入的列擬合參數（補值的中位數、類別清單、標準化參數），存進 `--state-dir`；輸出全為數值的特徵加上目標欄位。
-- `transform` 與 `predict` 讀 `--state-dir` 的參數，不重新擬合。
-- `predict` 輸出一列對應一列輸入：`prediction` 欄；指標是 `roc_auc` 時，每個類別一個 `proba_<類別>` 欄。模型檔是 `train.py` 寫的 `joblib`，內容為 `{"model", "features", "target", "task_type"}`。
-- `src/` 不得出現 `holdout`。`predict.py` 在階段 7 會在一個不能讀測試集、不能寫專案、沒有網路的作業系統沙盒（macOS `sandbox-exec`）中執行，與 Claude Code 沙盒無關。
-
-## 做法
-
-1. 依使用者在階段 2 的決定寫清洗規則，每條規則與理由記在 `reports/<流程>/cleaning_log.md`。
-2. 寫 `src/pipeline.py` 與 `src/predict.py`。每個特徵檢查是否用到未來資訊或目標欄位。
-3. 在開發集上擬合：`<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> src/pipeline.py fit --input data/interim/<流程>/train.parquet --out {run_dir}/features.parquet --state-dir checkpoints/<流程>/pipeline`。訓練腳本預設讀最近一次成功執行輸出的 `features.parquet`；管線的參數存在 `checkpoints/<流程>/pipeline`，`evaluate_holdout.py` 會檢查它們是成功執行寫出的檔案（DECISIONS 142）。
-4. 小樣本跑通：`<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/smoke_test.py`。失敗就修，不能跳過。
-5. 寫 `reports/<流程>/feature_list.md`（範本 `templates/feature_list.md`）。
-6. 把洩漏審查交給 `leakage-reviewer` 子代理，告訴它流程編號。它寫 `reports/<流程>/leakage_review.md`，第一行結論是「結論：通過」或「結論：不通過」。不通過就照它的理由修改，重跑第 3、4 步，再審一次。理由：由沒看過製作過程的代理來審，才抓得到自己看不見的洩漏。
-7. 登記產出並 `advance`。
-
-純分析路徑：管線只需要 `fit`；沒有階段 4 的流程沒有 `data/interim/<流程>/train.parquet`，開發資料就是階段 1 登記的快照 `data/raw/<名稱>.parquet`，smoke test 也從它取樣（DECISIONS 148）；計算與比較寫成 `src/` 的程式並經由執行器執行，結果寫在 `reports/<流程>/analysis.md`（含估計值、信賴區間與產生它的 `run_id`），不需要 `predict.py`、特徵清單與洩漏審查。
-
-入口 B 挑出的純分析子流程另寫 `src/analyze.py`（DECISIONS 134）。`evaluate_holdout.py` 在階段 7 用它在確認集上重算同一個估計值，所以 `analysis.md` 的數字也必須由它算出：
+`smoke_test.py`, `train.py` and `evaluate_holdout.py` call the pipeline through this interface; do not change the names or the arguments. When you run it yourself, always go through the executor ("Running code" in the main skill):
 
 ```
-<py> src/analyze.py --input <含目標欄位的原始 parquet> --output <json>
+<py> src/pipeline.py fit --input <parquet in the raw format> --out <features parquet> --state-dir <folder>
+<py> src/pipeline.py transform --input <raw parquet without the target column> --out <features parquet> --state-dir <folder>
+<py> src/predict.py --input <raw parquet without the target column> --output <predictions parquet> --model <model.joblib> --state-dir <folder>
 ```
 
-- 輸出 `{"estimates": {"<名稱>": {"value": 數字, "ci_low": 數字或 null, "ci_high": 數字或 null, "n": 列數}}}`。任務說明的 `estimate` 必須是其中一個名稱。
-- 自己做清洗（可以呼叫 `src/pipeline.py` 的函式），不讀其他檔案，不寫檔案到 `--output` 以外的地方。理由：它在不能寫專案、沒有網路的沙盒中執行。
-- 隨機性（例如 bootstrap 信賴區間）用固定種子。
-- 先在開發集上執行：`<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> src/analyze.py --input data/interim/<流程>/train.parquet --output {run_dir}/development_estimates.json`，把結果與 `run_id` 寫進 `analysis.md`。
+- `fit` fits the parameters (imputation medians, category lists, scaling parameters) on the input rows only, and saves them in `--state-dir`; the output is all-numeric features plus the target column.
+- `transform` and `predict` read the parameters from `--state-dir`, and do not refit.
+- `predict` outputs one row per input row: a `prediction` column; when the metric is `roc_auc`, one `proba_<class>` column per class. The model file is the `joblib` that `train.py` writes, with the content `{"model", "features", "target", "task_type"}`.
+- `holdout` must not appear in `src/`. In stage 7, `predict.py` runs in an operating system sandbox (macOS `sandbox-exec`) that cannot read the test set, cannot write the project, and has no network; this sandbox is unrelated to the Claude Code sandbox.
 
-## 檢查（`pipeline_reviewed`）
+## Steps
 
-`src/pipeline.py` 存在；入口 B 的純分析子流程有 `src/analyze.py`；純分析路徑至少有一次成功執行 `src/` 的檔案；`src/`、`notebooks/` 沒有 `holdout`；該流程最近一次經由執行器的 smoke test 通過且 `src/` 之後沒改；清洗紀錄非空；特徵清單完整；洩漏審查結論為通過，且晚於 `src/` 與特徵清單的最後修改。
+1. Write the cleaning rules from the user's decisions in stage 2, and record each rule and its reason in `reports/<flow>/cleaning_log.md`.
+2. Write `src/pipeline.py` and `src/predict.py`. Check each feature for use of future information or of the target column.
+3. Fit on the development set: `<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> src/pipeline.py fit --input data/interim/<flow>/train.parquet --out {run_dir}/features.parquet --state-dir checkpoints/<flow>/pipeline`. By default, the training scripts read the `features.parquet` output of the latest successful run; the pipeline parameters are in `checkpoints/<flow>/pipeline`, and `evaluate_holdout.py` checks that a successful run wrote them (DECISIONS 142).
+4. Run end to end on a small sample: `<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/smoke_test.py`. When it fails, fix it; do not skip it.
+5. Write `reports/<flow>/feature_list.md` (template `templates/feature_list.md`).
+6. Hand the leakage review to the `leakage-reviewer` subagent, and give it the flow id. It writes `reports/<flow>/leakage_review.md`, whose first line is the verdict, `Verdict: pass` or `Verdict: fail`. On fail, make changes according to its reasons, rerun steps 3 and 4, and review again. Reason: only an agent that did not see the build process catches the leakage that you cannot see yourself.
+7. Register the outputs and `advance`.
+
+Pure analysis route: the pipeline needs only `fit`; a flow without stage 4 has no `data/interim/<flow>/train.parquet`, so the development data is the snapshot `data/raw/<name>.parquet` registered in stage 1, and the smoke test also samples from it (DECISIONS 148); write the computation and comparison as code in `src/` and run it through the executor, and write the results in `reports/<flow>/analysis.md` (with the estimate, the confidence interval and the `run_id` that produced it); `predict.py`, the feature list and the leakage review are not needed.
+
+A pure analysis child flow picked in entry B also writes `src/analyze.py` (DECISIONS 134). In stage 7, `evaluate_holdout.py` uses it to recompute the same estimate on the confirmation set, so the numbers in `analysis.md` must come from it too:
+
+```
+<py> src/analyze.py --input <raw parquet with the target column> --output <json>
+```
+
+- Output `{"estimates": {"<name>": {"value": number, "ci_low": number or null, "ci_high": number or null, "n": row count}}}`. The `estimate` in the task brief must be one of these names.
+- It does its own cleaning (it can call functions of `src/pipeline.py`), reads no other files, and writes no files outside `--output`. Reason: it runs in a sandbox that cannot write the project and has no network.
+- Use a fixed seed for randomness (for example bootstrap confidence intervals).
+- Run it on the development set first: `<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> src/analyze.py --input data/interim/<flow>/train.parquet --output {run_dir}/development_estimates.json`, and write the result and the `run_id` in `analysis.md`.
+
+## Check (`pipeline_reviewed`)
+
+`src/pipeline.py` exists; a pure analysis child flow from entry B has `src/analyze.py`; the pure analysis route has at least one successful run of a file in `src/`; `src/` and `notebooks/` contain no `holdout`; the latest smoke test of the flow through the executor passed, and `src/` did not change after it; the cleaning log is not empty; the feature list is complete; the leakage review verdict is pass, and the review is newer than the last change to `src/` and to the feature list.

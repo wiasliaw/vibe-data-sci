@@ -1,23 +1,23 @@
-# 一頁摘要
+# One-page summary
 
-階段 8 的產出，給決策者看。一頁以內。
+Output of stage 8, for the decision maker. One page at most.
 
-## 問題
+## Question
 
-（待填）
+[TO FILL]
 
-## 答案
+## Answer
 
-（待填）結論與測試集上的主要數字。
+[TO FILL] The conclusion and the main numbers on the test set.
 
-## 可信程度
+## Confidence
 
-（待填）驗證方式、測試集只用一次、主要限制。
+[TO FILL] How the result was validated, that the test set was used only once, the main limitations.
 
-## 建議的決策
+## Recommended decision
 
-（待填）
+[TO FILL]
 
-## 如何重現
+## How to reproduce
 
-（待填）notebook 路徑與執行指令。
+[TO FILL] The notebook path and the command to run it.

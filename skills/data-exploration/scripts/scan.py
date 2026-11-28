@@ -49,7 +49,7 @@ MIN_SEGMENT = 30
 
 def scope(project: Path, flow: str) -> dict:
     s = state.read_block(project / f"scope_brief_{flow}.md", "vds-scope") or state.read_block(project / "scope_brief.md", "vds-scope")
-    if not s or not s.get("outcome") or "待填" in str(s.get("outcome")):
+    if not s or not s.get("outcome") or "TO FILL" in str(s.get("outcome")):
         raise msplit.Refused("scope_brief.md has no machine-readable outcome; finish B1 first")
     return s
 
@@ -196,12 +196,12 @@ def bh(ps):
 def describe(defn: dict, res: dict, outcome: str) -> str:
     k, e = defn["kind"], res["effect"]
     if k == "association":
-        return f"`{defn['column']}` 與 `{outcome}` 的等級相關 {e:+.2f}"
+        return f"`{defn['column']}` and `{outcome}` have rank correlation {e:+.2f}"
     if k == "group_difference":
-        return f"`{defn['column']}` = {defn['level']} 的 `{outcome}` 平均{'較高' if e > 0 else '較低'}（Cohen's d {e:+.2f}）"
+        return f"`{defn['column']}` = {defn['level']} has a {'higher' if e > 0 else 'lower'} mean `{outcome}` (Cohen's d {e:+.2f})"
     if k == "segment":
-        return f"`{defn['cat']}` = {defn['level']} 且 `{defn['num']}` ≥ {defn['threshold']:.4g} 時，`{outcome}` 比兩者各自的效果相加還{'高' if e > 0 else '低'}（交互作用 {e:+.2f} 個標準差，{res['n']} 列）"
-    return f"`{outcome}` 在 {defn['date']} 前後的平均{'上升' if e > 0 else '下降'}（d {e:+.2f}）"
+        return f"when `{defn['cat']}` = {defn['level']} and `{defn['num']}` ≥ {defn['threshold']:.4g}, `{outcome}` is {'higher' if e > 0 else 'lower'} than the sum of the two separate effects (interaction {e:+.2f} standard deviations, {res['n']} rows)"
+    return f"the mean of `{outcome}` {'rises' if e > 0 else 'falls'} from before to after {defn['date']} (d {e:+.2f})"
 
 
 def do_scan(a, project: Path) -> dict:

@@ -1,6 +1,6 @@
 # Data profiling
 
-`profile.py` drafts `reports/profile_<name>.md` and `.json`; the `data-profiler` subagent fills every （待填）. Stage 2 passes only when nothing is left to fill and no suspicion id was dropped.
+`profile.py` drafts `reports/profile_<name>.md` and `.json`; the `data-profiler` subagent fills every `[TO FILL]`. Stage 2 passes only when nothing is left to fill and no suspicion id was dropped.
 
 ## Sub-features
 

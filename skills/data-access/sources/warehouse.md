@@ -1,30 +1,30 @@
-# 雲端資料倉儲：BigQuery、Snowflake、Redshift
+# Cloud data warehouses: BigQuery, Snowflake, Redshift
 
-**狀態：未經實際連線驗證。** 這三種來源依官方文件寫成，沒有用真實帳號測試過（SPEC 13、DECISIONS 28）。第一次使用時，先用 `LIMIT 100` 的查詢試取，確認結果正確再取正式快照，並把「首次實際連線」記在來源紀錄的 `--note`。
+**Status: not verified with a real connection.** These three sources follow the official documentation, and no real account has tested them (SPEC 13, DECISIONS 28). On first use, first fetch a trial with a `LIMIT 100` query, confirm that the result is correct, then take the real snapshot, and record "first real connection" in `--note` of the source record.
 
-共同規則：
+Shared rules:
 
-- 帳號或服務帳戶必須只有讀取權限。第一次使用前問使用者確認。
-- 金鑰與密碼只放在環境變數或各平台的標準憑證位置，不寫進專案。
-- 查詢只能是一條 `SELECT`。倉儲依掃描量計費，篩選欄位與分區條件要寫進 SQL。第一版不做大查詢的成本門檻（DECISIONS 29），但仍先用 `estimate_size.py` 量筆數。
+- The account or service account must have read permission only. Before the first use, ask the user to confirm this.
+- Keys and passwords go only into environment variables or the standard credential location of each platform, not into the project.
+- A query can be only one `SELECT`. Warehouses bill by the amount of data scanned, so put the column selection and the partition conditions in the SQL. The first version has no cost threshold for large queries (DECISIONS 29), but still measure the row count with `estimate_size.py` first.
 
 ## BigQuery
 
-- 需要 `google-cloud-bigquery` 與 `db-dtypes`，以及 `gcloud auth application-default login` 或 `GOOGLE_APPLICATION_CREDENTIALS`。
-- 權限：服務帳戶給 `roles/bigquery.dataViewer` 與 `roles/bigquery.jobUser`，不給寫入角色。
+- Needs `google-cloud-bigquery` and `db-dtypes`, and `gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS`.
+- Permissions: give the service account `roles/bigquery.dataViewer` and `roles/bigquery.jobUser`, and no write role.
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/snapshot.py --name <名稱> --source-type bigquery --location <專案.資料集> --sql "SELECT ... FROM `proj.ds.table` WHERE ..."
+<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/snapshot.py --name <name> --source-type bigquery --location <project.dataset> --sql "SELECT ... FROM `proj.ds.table` WHERE ..."
 ```
 
 ## Snowflake
 
-- 需要 `snowflake-connector-python[pandas]`。
-- 連線設定是一個 JSON 物件（`account`、`user`、`authenticator` 或 `private_key_file`、`warehouse`、`database`、`schema`、`role`），放在環境變數，例如 `SNOWFLAKE_CONN`，用 `--url-env SNOWFLAKE_CONN` 傳入。
-- 角色只能有 `USAGE` 與 `SELECT`。Snowflake 沒有工作階段層級的唯讀設定，唯讀只靠角色權限與 `snapshot.py` 的 `SELECT` 檢查。
-- `estimate_size.py` 不支援 Snowflake；先用 `LIMIT` 取小快照量測。
+- Needs `snowflake-connector-python[pandas]`.
+- The connection settings are one JSON object (`account`, `user`, `authenticator` or `private_key_file`, `warehouse`, `database`, `schema`, `role`) in an environment variable, for example `SNOWFLAKE_CONN`, passed with `--url-env SNOWFLAKE_CONN`.
+- The role can have only `USAGE` and `SELECT`. Snowflake has no session-level read-only setting, so read-only rests only on the role permissions and the `SELECT` check in `snapshot.py`.
+- `estimate_size.py` does not support Snowflake; take a small snapshot with `LIMIT` first to measure.
 
 ## Redshift
 
-- 走 PostgreSQL 協定：`sqlalchemy` 加 `redshift_connector` 或 `psycopg`，URL 放環境變數，`--source-type redshift --url-env <變數名>`。
-- `snapshot.py` 設 `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`。帳號只給 `SELECT`。
+- Uses the PostgreSQL protocol: `sqlalchemy` plus `redshift_connector` or `psycopg`, the URL in an environment variable, `--source-type redshift --url-env <variable name>`.
+- `snapshot.py` sets `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`. Give the account only `SELECT`.

@@ -1,21 +1,21 @@
-# 階段 0：問題定義
+# Stage 0: Problem definition
 
-**輸入**：使用者的問題。**產出**：`task_brief.md`。**審核點**：是。
+**Input**: the user's question. **Output**: `task_brief.md`. **Review point**: yes.
 
-## 做法
+## Steps
 
-1. 複製範本：`cp ${CLAUDE_PLUGIN_ROOT}/templates/task_brief.md task_brief.md`。
-2. 依使用者的話填寫四項：目標（回答什麼、給誰、做什麼決策）、評估指標、成功標準、限制。使用者沒說的項目，提出建議並標明是建議，在審核點請使用者決定。理由：由 agent 自己挑目標，會最佳化錯的東西（DECISIONS 8）。
-3. 填寫機器可讀區塊，與上面的文字一致：
-   - `task_type`：`binary`、`multiclass`、`regression`、`analysis`（不建模）或 `forecast`。
-   - `metric`：`roc_auc`、`f1_macro`、`accuracy`、`recall`、`precision`、`rmse`、`mae`、`r2`；`direction` 為 `max` 或 `min`；`success_threshold` 為數字。`analysis` 這三項為 `null`，成功標準寫在文字段。
-   - 入口 B 挑出的 `analysis` 子流程例外（DECISIONS 134）：它在階段 7 用確認集重算一個估計值，所以必須填 `target`、`estimate`（`src/analyze.py` 輸出的估計值名稱，例如 `spearman_basket_items`）、`direction`（效果預期為正時 `max`，為負時 `min`）、`success_threshold`（確認集上的估計值要達到的數字，例如 B2 重現條件的「效果至少一半」）。`metric` 仍為 `null`。
-   - `recall`、`precision` 需要 `positive_class`。
-   - 成功標準有第二個條件時（例如「AUC ≥ 0.95 且在選定門檻下惡性 recall ≥ 0.95」），寫進 `additional_metrics`：`[{"metric": "recall", "threshold": null}]`。門檻要在階段 6 用開發集決定，進入階段 7 前填入。理由：測試集只能評估一次，`evaluate_holdout.py` 在同一次評估中計算這些指標；沒列出的指標之後無法補算。
-   - `max_rounds` 預設 10。`group_column`、`time_column` 在資料有群組或時間欄位時必須填：同一實體（病人、顧客、來源、作者、網域）有多列時，`group_column` 就是那個欄位。理由：沒填時階段 4 會隨機切分，同一來源同時出現在兩邊。
-4. 登記：`state.py add-artifact --flow <流程> --path task_brief.md`。
-5. 給審核摘要，等使用者回覆，記錄確認，`state.py advance`。
+1. Copy the template: `cp ${CLAUDE_PLUGIN_ROOT}/templates/task_brief.md task_brief.md`.
+2. Fill in the four items from the user's words: goal (what to answer, for whom, for which decision), evaluation metric, success criterion, constraints. For an item that the user did not mention, propose a value, mark it as a proposal, and ask the user to decide at the review point. Reason: when the agent picks the goal itself, it optimizes the wrong thing (DECISIONS 8).
+3. Fill in the machine-readable block, consistent with the text above:
+   - `task_type`: `binary`, `multiclass`, `regression`, `analysis` (no modeling) or `forecast`.
+   - `metric`: `roc_auc`, `f1_macro`, `accuracy`, `recall`, `precision`, `rmse`, `mae`, `r2`; `direction` is `max` or `min`; `success_threshold` is a number. For `analysis` these three are `null`, and the success criterion goes in the text section.
+   - Exception: an `analysis` child flow picked in entry B (DECISIONS 134). It recomputes one estimate on the confirmation set in stage 7, so it must fill `target`, `estimate` (the name of an estimate that `src/analyze.py` outputs, for example `spearman_basket_items`), `direction` (`max` when the expected effect is positive, `min` when it is negative), and `success_threshold` (the number that the estimate on the confirmation set must reach, for example "at least half the effect" from the B2 replication condition). `metric` stays `null`.
+   - `recall` and `precision` need `positive_class`.
+   - When the success criterion has a second condition (for example "AUC ≥ 0.95 and malignant recall ≥ 0.95 at the chosen threshold"), write it in `additional_metrics`: `[{"metric": "recall", "threshold": null}]`. Decide the threshold in stage 6 on the development set, and fill it in before stage 7. Reason: the test set can be evaluated only once, and `evaluate_holdout.py` computes these metrics in that same evaluation; a metric that is not listed cannot be computed later.
+   - `max_rounds` defaults to 10. `group_column` and `time_column` must be filled when the data has a group or time column: when one entity (patient, customer, source, author, domain) has several rows, `group_column` is that column. Reason: when it is empty, stage 4 splits at random, and the same source appears on both sides.
+4. Register: `state.py add-artifact --flow <flow> --path task_brief.md`.
+5. Give the review summary, wait for the user's reply, record the confirmation, `state.py advance`.
 
-## 檢查（`brief_complete`）
+## Check (`brief_complete`)
 
-沒有「（待填）」；機器可讀區塊可解析；`task_type`、`goal`、`constraints`、`max_rounds` 有效；非分析任務的 `metric`、`direction`、`success_threshold`、`target` 有效；有父流程的分析任務的 `target`、`estimate`、`direction`、`success_threshold` 有效；階段 0 有使用者確認。
+No `[TO FILL]`; the machine-readable block parses; `task_type`, `goal`, `constraints`, `max_rounds` are valid; for a non-analysis task, `metric`, `direction`, `success_threshold`, `target` are valid; for an analysis task with a parent flow, `target`, `estimate`, `direction`, `success_threshold` are valid; stage 0 has a user confirmation.

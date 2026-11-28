@@ -1,31 +1,31 @@
-# 評估報告
+# Evaluation report
 
-階段 7 的產出。測試集的數字只能來自 `evaluate_holdout.py` 的輸出（`logs/holdout_access.jsonl`），不得自行計算。交叉驗證與開發集的數字引用產生它的 `run_id`（`run.py --flow <流程> --show` 列出），只用成功的執行（DECISIONS 142）。
+Output of stage 7. Test set numbers come only from the output of `evaluate_holdout.py` (`logs/holdout_access.jsonl`); do not compute them yourself. Cross-validation and development set numbers cite the `run_id` that produced them (listed by `run.py --flow <flow> --show`), and use only successful runs (DECISIONS 142).
 
-## 結論
+## Conclusion
 
-（待填）一句話回答任務說明的問題，並說明是否達到成功標準。
+[TO FILL] Answer the question of the task brief in one sentence, and say whether the success criterion is met.
 
-## 測試集結果
+## Test set results
 
-（待填）主要指標在測試集上的值（照抄 `evaluate_holdout.py` 的輸出）、基準模型的值、成功標準。
+[TO FILL] The value of the main metric on the test set (copied from the output of `evaluate_holdout.py`), the value of the baseline, and the success criterion.
 
-## 模型比較
+## Model comparison
 
-（待填）交叉驗證中每一輪的結果摘要表；神經網路與樹模型都有時並列比較。
+[TO FILL] A summary table of the result of each cross-validation round; when there are both a neural network and a tree model, compare them side by side.
 
-## 誤差分析
+## Error analysis
 
-（待填）錯在哪些子群或區間；與資料概況的疑點是否有關。
+[TO FILL] Which subgroups or ranges the errors fall in; whether they relate to the suspicions in the data profile.
 
-## 解讀
+## Interpretation
 
-（待填）重要特徵與方向；哪些是相關不是因果。
+[TO FILL] Important features and their direction; which ones are correlation and not causation.
 
-## 限制
+## Limitations
 
-（待填）資料、切分、指標、外推範圍的限制。
+[TO FILL] Limitations of the data, the split, the metric and the extrapolation range.
 
-## 下一步
+## Next steps
 
-（待填）建議的後續工作，每項一句。
+[TO FILL] Proposed follow-up work, one sentence each.

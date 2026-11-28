@@ -1,15 +1,15 @@
-# 階段 1：資料取得
+# Stage 1: Data acquisition
 
-**輸入**：任務說明中的資料來源。**產出**：`data/raw/` 的 Parquet 快照與來源紀錄。**審核點**：否。
+**Input**: the data sources in the task brief. **Output**: Parquet snapshots in `data/raw/` and their source records. **Review point**: no.
 
-## 做法
+## Steps
 
-依 data-access 技能：先用 `estimate_size.py` 量大小，再用 `snapshot.py` 取快照。每份快照登記：
+Follow the data-access skill: measure the size with `estimate_size.py` first, then take a snapshot with `snapshot.py`. Register each snapshot:
 
 ```sh
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py add-artifact --flow <流程> --path data/raw/<名稱>.parquet
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py add-artifact --flow <flow> --path data/raw/<name>.parquet
 ```
 
-## 檢查（`snapshot_with_source_record`）
+## Check (`snapshot_with_source_record`)
 
-至少一份登記的快照；每份有來源紀錄，欄位齊全（SQL 來源要有查詢）；檔案 sha256 與紀錄相同；檔案沒有寫入權限。
+At least one registered snapshot; each one has a source record with all fields (an SQL source needs its query); the file sha256 matches the record; the file has no write permission.

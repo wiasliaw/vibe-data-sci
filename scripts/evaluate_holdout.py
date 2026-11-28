@@ -217,7 +217,7 @@ def run_analysis(a, project: Path, brief: dict) -> dict:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if access_records(project, a.flow):
             raise Refused(f"the test set of flow {a.flow} was already used; it is used once (SPEC 5). "
-                          "If the evaluation is invalid, stop and let the user choose: new data, or a new split marked contaminated")
+                          "If the evaluation is invalid, stop and let the user choose: obtain new data, or re-split and mark the test set as contaminated in the report")
         est, err = run_analyzer(project, py, dev, "preflight")
         if est is None:
             raise Refused("preflight on the development set failed; the confirmation set was not touched. src/analyze.py said: " + " | ".join(err or []))
@@ -340,7 +340,7 @@ def run(a) -> dict:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if access_records(project, a.flow):
             raise Refused(f"the test set of flow {a.flow} was already used; it is used once (SPEC 5). "
-                          "If the evaluation is invalid, stop and let the user choose: new data, or a new split marked contaminated")
+                          "If the evaluation is invalid, stop and let the user choose: obtain new data, or re-split and mark the test set as contaminated in the report")
         pre, err = run_predictor(project, py, dev.drop(columns=[target]).head(50), model, state_dir, "preflight")
         if pre is None:
             raise Refused("preflight on development rows failed; the test set was not touched. src/predict.py said: " + " | ".join(err or []))

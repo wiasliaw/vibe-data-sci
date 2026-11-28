@@ -1,5 +1,5 @@
-# 訓練進度
+# Training progress
 
-由訓練腳本自動更新，不要手動編輯。最新的狀態在最上面。
+The training script updates this file; do not edit it by hand. The latest status is at the top.
 
 {{entries}}

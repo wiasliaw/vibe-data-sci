@@ -105,9 +105,9 @@ def main() -> int:
     rep = Path(a.project).resolve() / "reports"
     rep.mkdir(parents=True, exist_ok=True)
     (rep / f"profile_{name}_media.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
-    lines = [f"# 媒體資料概況：{name}（{a.kind}）", "", f"{len(df)} 列。", "", "## 統計", "", "```json", json.dumps({k: v for k, v in out.items() if k != "suspicions"}, ensure_ascii=False, indent=1), "```",
-             "", "## 疑點清單", "", "| 編號 | 類型 | 證據 | 建議處理 |", "|---|---|---|---|"]
-    lines += [f"| {s['id']} | {s['kind']} | {s['evidence']} | {s['suggestion']} |" for s in sus] or ["| - | - | 程式沒有找到疑點 | - |"]
+    lines = [f"# Media data profile: {name} ({a.kind})", "", f"{len(df)} rows.", "", "## Statistics", "", "```json", json.dumps({k: v for k, v in out.items() if k != "suspicions"}, ensure_ascii=False, indent=1), "```",
+             "", "## Suspicions", "", "| ID | Kind | Evidence | Suggested handling |", "|---|---|---|---|"]
+    lines += [f"| {s['id']} | {s['kind']} | {s['evidence']} | {s['suggestion']} |" for s in sus] or ["| - | - | the script found no suspicions | - |"]
     (rep / f"profile_{name}_media.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(json.dumps({"report": f"reports/profile_{name}_media.md", "suspicions": [f"{s['id']} {s['kind']}" for s in sus]}, ensure_ascii=False))
     return 0

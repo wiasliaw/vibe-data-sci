@@ -3,76 +3,84 @@ name: analysis-workflow
 description: Run a data analysis or modeling task end to end in a vibe-data-sci project, from problem definition (stage 0) to a delivered notebook (stage 8), with review points where the user decides. Use when the user asks a question to answer with data, asks to predict or forecast something, or asks to "use the full vibe-data-sci workflow". For open-ended "what patterns are in this data" requests use data-exploration instead.
 ---
 
-# 分析流程（入口 A）
+# Analysis flow (entry A)
 
-狀態檔 `logs/workflow_state.json` 是唯一的真相來源。每次開工先讀它，不靠對話記憶判斷進度：
+The state file `logs/workflow_state.json` is the single source of truth. Read it each time you start work, and do not judge progress from the conversation memory:
 
 ```sh
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py show
 ```
 
-專案還沒有 `project_profile.md` 時，先執行 init 技能。專案直譯器在 `project_profile.md` 的機器可讀區塊（`"executable"`），下文寫成 `<py>`。
+When the project has no `project_profile.md` yet, run the init skill first. The project interpreter is in the machine-readable block of `project_profile.md` (`"executable"`); the text below writes it as `<py>`.
 
-## 階段
+## Language
 
-| 階段 | 讀哪個附檔 | 審核點 |
+Write messages to the user, and the prose you add to reports and notebooks, in the language the
+user writes in. Keep fixed strings in English exactly as written in this plugin: report headings,
+`Verdict:` lines, `[TO FILL]` markers, and log line formats. `check_stage.py` and the hooks match
+them literally, so a translated heading fails the stage check. When you hand work to a subagent,
+name the user's language in the brief.
+
+## Stages
+
+| Stage | File to read | Review point |
 |---|---|---|
-| 0 問題定義 | `stages/0-problem.md` | 是 |
-| 1 資料取得 | `stages/1-acquire.md` | 否 |
-| 2 資料理解 | `stages/2-understand.md` | 是 |
-| 3 分流 | `stages/3-route.md` | 否 |
-| 4 驗證設計 | `stages/4-validation.md` | 否 |
-| 5 清洗與特徵 | `stages/5-features.md` | 否 |
-| 6 建模迴圈 | `stages/6-modeling.md` | 否 |
-| 7 評估與解讀 | `stages/7-evaluation.md` | 是 |
-| 8 交付 | `stages/8-delivery.md` | 否 |
+| 0 Problem definition | `stages/0-problem.md` | Yes |
+| 1 Data acquisition | `stages/1-acquire.md` | No |
+| 2 Data understanding | `stages/2-understand.md` | Yes |
+| 3 Routing | `stages/3-route.md` | No |
+| 4 Validation design | `stages/4-validation.md` | No |
+| 5 Cleaning and features | `stages/5-features.md` | No |
+| 6 Modeling loop | `stages/6-modeling.md` | No |
+| 7 Evaluation and interpretation | `stages/7-evaluation.md` | Yes |
+| 8 Delivery | `stages/8-delivery.md` | No |
 
-進入一個階段時才讀它的附檔。純分析路徑跳過階段 4 與 6；入口 B 挑出的純分析子流程只跳過階段 6，在確認集上確認（DECISIONS 134）。`state.py` 自動處理。
+Read the file of a stage only when you enter that stage. The pure analysis route skips stages 4 and 6; a pure analysis child flow picked in entry B skips only stage 6, and is confirmed on the confirmation set (DECISIONS 134). `state.py` handles this automatically.
 
-## 推進
+## Advancing
 
-1. 開始新任務：`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py new-flow --entry A`，記下回傳的流程編號（`a1`）。
-2. 每個產出用 `state.py add-artifact --flow <流程> --path <檔案>` 登記到目前階段。
-3. 階段做完：`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py advance --flow <流程>`。它先執行 `check_stage.py`，沒通過就列出缺什麼，狀態不變。照清單補齊，不要繞過。理由：檢查擋下的就是會讓結論不成立的漏洞。
-4. 狀態檔不能直接編輯，掛鉤會擋；也不要用腳本改寫它，因為那會讓檢查失去意義。
+1. Start a new task: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py new-flow --entry A`, and note the flow id it returns (`a1`).
+2. Register each output to the current stage with `state.py add-artifact --flow <flow> --path <file>`.
+3. When a stage is finished: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py advance --flow <flow>`. It runs `check_stage.py` first; when the check fails, it lists what is missing and the state does not change. Fill in what the list names, and do not bypass it. Reason: the check blocks exactly the gaps that make a conclusion invalid.
+4. You cannot edit the state file directly; a hook blocks it. Do not rewrite it with a script either, because that makes the checks meaningless.
 
-## 執行程式
+## Running code
 
-你只撰寫程式；執行程式的是執行器 `scripts/run.py`（DECISIONS 136）。Bash 只能執行外掛腳本與唯讀指令（`cat`、`ls`、`head`、`grep`、`jq` 等），掛鉤 `guard_exec.py` 擋下其他指令，包括 `python src/x.py`、`python -c`、重導寫檔與 here-document（DECISIONS 143）。理由：掛鉤看不到程式內部讀寫的路徑，只有作業系統的沙盒擋得住。
-
-```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> <檔案> [參數…]          # 專案內的 .py（含 tmp/ 的草稿）、notebooks/ 下的 notebook，或外掛的訓練腳本
-<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> -c "<程式碼>"            # 快速查看資料；程式碼存進該次執行的紀錄
-<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> --show                   # 有效的回合、最新狀態、smoke test、最近的執行
-```
-
-- 檔案寫在專案內，用 `Write` 工具建立：管線與預測程式放 `src/`，notebook 放 `notebooks/`，一次性的檢查或排查程式放 `tmp/`（例如 `tmp/check_dupes.py`），再用 `run.py --flow <流程> tmp/<檔名>.py` 執行。理由：執行器只執行專案內的檔案，並把它複製進該次執行的紀錄；`tmp/` 不在 `src/` 下，改它不會讓 smoke test 失效。不要把程式寫在 `/tmp` 或其他專案外的位置，也不要用 `-c "exec(open(...).read())"` 讀入任何程式檔（含 `tmp/` 的檔案），要執行就把檔案直接交給 `run.py`，因為執行器只複製它直接執行的檔案：沙盒不能讀 `/tmp`，掛鉤擋下在專案外寫 `.py`，而且這樣執行的程式碼不在紀錄中，結果無法追溯（DECISIONS 149、151、153）。沙盒不能寫 `tmp/`，程式要寫的檔案一律寫到 `$VDS_RUN_DIR`。外掛的 `smoke_test.py`、`train.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py` 只能這樣執行，直接呼叫會被拒絕（DECISIONS 141）。
-- 每次執行有自己的輸出資料夾 `experiments/<流程>/runs/<run_id>/`，執行器開始時印出路徑。參數中的 `{run_dir}` 換成這個路徑；程式內用環境變數 `VDS_RUN_DIR`。stdout 與 stderr 也存在那裡。
-- 沙盒內不能讀 `data/holdout/` 與 `/tmp`，只能寫輸出資料夾；階段 5、6 另外可以寫 `checkpoints/<流程>/`。暫存檔寫到 `$VDS_RUN_DIR/.tmp`（`TMPDIR` 已指到這裡），執行結束後刪除，所以要保留的檔案寫到 `$VDS_RUN_DIR`（DECISIONS 149、150）。執行器在執行前把被執行的檔案複製到輸出資料夾的 `source/`，紀錄的雜湊就是這份複製品的雜湊（DECISIONS 152）。要放進報告的數字與圖先寫到輸出資料夾，再用 `Write` 寫報告，並寫出 `run_id`。
-- 執行結束時，執行器在 `logs/runs.jsonl` 寫一筆紀錄。階段檢查與 `evaluate_holdout.py` 只採用成功（`exit_code` 為 0）、輸出未被改過的執行（DECISIONS 142）。輸出資料夾、檢查點與紀錄檔不能用 `Write` 或 `Edit` 修改，掛鉤會擋。
-- 執行失敗時（例如 `PermissionError`），讀錯誤訊息再修程式。不要嘗試繞過沙盒；那代表程式碰了不該碰的檔案。
-- 外掛的其他腳本（`state.py`、`snapshot.py`、`profile.py`、`split.py`、`evaluate_holdout.py` 等）照舊直接執行。
-
-## 審核點
-
-到階段 0、2、7 時，寫一頁摘要，固定三段：做了什麼、發現什麼、需要你決定什麼。然後結束這一回合，等使用者回覆。不要替使用者決定，也不要自己確認。
-
-使用者回覆後，vibe-data-sci 會在脈絡中告訴你那則訊息的 `prompt_id`。用它記錄確認：
+You only write code; the executor `scripts/run.py` runs it (DECISIONS 136). Bash can run only plugin scripts and read-only commands (`cat`, `ls`, `head`, `grep`, `jq` and similar); the hook `guard_exec.py` blocks other commands, including `python src/x.py`, `python -c`, redirection that writes files, and here-documents (DECISIONS 143). Reason: a hook cannot see the paths that a program reads and writes internally; only the operating system sandbox can block them.
 
 ```sh
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py confirm --flow <流程> --prompt-id <prompt_id> --decision "<使用者的決定，一句話>"
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> <file> [args…]    # a .py in the project (drafts in tmp/ included), a notebook under notebooks/, or a plugin training script
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> -c "<code>"       # a quick look at the data; the code is saved in the record of that run
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> --show            # valid rounds, latest status, smoke test, recent runs
 ```
 
-只接受進入該階段之後的使用者訊息；背景工作的回報不算。使用者要求修改時，先修改再重新給摘要，不要記錄確認。
+- Write files inside the project, and create them with the `Write` tool: pipeline and prediction code goes in `src/`, notebooks go in `notebooks/`, and one-off check or debugging code goes in `tmp/` (for example `tmp/check_dupes.py`); then run it with `run.py --flow <flow> tmp/<name>.py`. Reason: the executor runs only files inside the project, and copies the file into the record of that run; `tmp/` is not under `src/`, so a change to it does not invalidate the smoke test. Do not write code to `/tmp` or to any other place outside the project, and do not use `-c "exec(open(...).read())"` to load any code file (files in `tmp/` included); to run a file, pass the file to `run.py` directly, because the executor copies only the file that it runs directly: the sandbox cannot read `/tmp`, a hook blocks writing `.py` files outside the project, and code run this way is not in the record, so the result cannot be traced (DECISIONS 149, 151, 153). The sandbox cannot write `tmp/`; write every file that the program produces to `$VDS_RUN_DIR`. The plugin scripts `smoke_test.py`, `train.py`, `train_torch.py`, `train_tf.py`, `finetune_torch.py`, `finetune_tf.py` and `backtest.py` run only this way; a direct call is refused (DECISIONS 141).
+- Each run has its own run folder `experiments/<flow>/runs/<run_id>/`; the executor prints the path when it starts. `{run_dir}` in the arguments is replaced with this path; inside the program, use the environment variable `VDS_RUN_DIR`. stdout and stderr are saved there too.
+- Inside the sandbox, code cannot read `data/holdout/` or `/tmp`, and can write only the run folder; stages 5 and 6 can also write `checkpoints/<flow>/`. Temporary files go to `$VDS_RUN_DIR/.tmp` (`TMPDIR` already points there) and are deleted when the run ends, so write the files you want to keep to `$VDS_RUN_DIR` (DECISIONS 149, 150). Before the run, the executor copies the file that it runs to `source/` in the run folder; the hash in the record is the hash of this copy (DECISIONS 152). Write the numbers and figures for a report to the run folder first, then write the report with `Write`, and state the `run_id`.
+- When a run ends, the executor writes one run record to `logs/runs.jsonl`. The stage checks and `evaluate_holdout.py` use only runs that succeeded (`exit_code` is 0) and whose outputs are unchanged (DECISIONS 142). Run folders, checkpoints and log files cannot be changed with `Write` or `Edit`; a hook blocks it.
+- When a run fails (for example with `PermissionError`), read the error message, then fix the code. Do not try to get around the sandbox; the failure means that the code touched a file it must not touch.
+- Run the other plugin scripts (`state.py`, `snapshot.py`, `profile.py`, `split.py`, `evaluate_holdout.py` and others) directly, as before.
 
-使用者在該階段開始之後明確授權由你判斷（例如「依你的判斷」「照你的建議」），而你已在摘要中提出具體建議時：採用那個建議，用授權的那則訊息記錄確認，`--decision` 寫成「使用者授權依建議：<建議內容>」。理由：決定仍然來自使用者，只是由使用者交給你；反覆要求使用者重述同一個選擇，不會讓結果更正確。進入該階段之前的訊息不算授權。
+## Review points
 
-## 共用規則
+At stages 0, 2 and 7, write a one-page summary with three fixed parts: what was done, what was found, what you need to decide. Then end this turn and wait for the user's reply. Do not decide for the user, and do not confirm by yourself.
 
-- **測試集在階段 4 封存，只在階段 7 經由 `evaluate_holdout.py` 使用一次**。`data/holdout/` 不能讀，`src/` 與 `notebooks/` 不能出現 `holdout` 這個字。理由：看過測試集的模型選擇會讓測試分數失真。
-- **所有轉換只用訓練集擬合**（補值、標準化、編碼）。
-- **結果好得不合理時，先懷疑洩漏，再回報**。
-- **先做基準模型**；每輪只改一件事並記錄；固定隨機種子。
-- **同一個錯誤最多重試 3 次**（DECISIONS 43），超過就停下來寫明狀況。訓練失敗時交給 `debugger` 子代理排查。
-- **不得為了通過檢查而降低標準**：不刪檢查、不改門檻、不改寫審查結論。過不了就停下來問使用者。
-- 不得在 `claude -p` 中執行過夜訓練；長時間訓練在互動式對話中以背景 Bash 執行（model-training 技能）。
+After the user replies, vibe-data-sci gives you the `prompt_id` of that message in the context. Record the confirmation with it:
+
+```sh
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/state.py confirm --flow <flow> --prompt-id <prompt_id> --decision "<the user's decision, in one sentence>"
+```
+
+Only a user message sent after the flow entered that stage counts; a report from background work does not count. When the user asks for changes, make the changes first and give the summary again; do not record a confirmation.
+
+When the user, after the stage started, explicitly hands the decision to you (for example "on your own judgment" or "go with your recommendation"), and your summary already gave a concrete recommendation: adopt that recommendation, record the confirmation with the message that gave the authorization, and write `--decision` as "User authorized the recommendation: <recommendation>". Reason: the decision still comes from the user, who handed it to you; asking the user again and again to restate the same choice does not make the result more correct. A message from before the stage started is not an authorization.
+
+## Shared rules
+
+- **The test set is sealed in stage 4, and used once, only in stage 7, through `evaluate_holdout.py`**. `data/holdout/` cannot be read, and the word `holdout` must not appear in `src/` or `notebooks/`. Reason: a model choice made after seeing the test set distorts the test score.
+- **Fit every transform on the training set only** (imputation, scaling, encoding).
+- **When a result is unreasonably good, suspect leakage first, then report**.
+- **Build the baseline first**; change one thing per round and record it; fix the random seed.
+- **Retry the same error at most 3 times** (DECISIONS 43); after that, stop and write down the situation. When training fails, hand the debugging to the `debugger` subagent.
+- **Do not lower the bar to pass a check**: do not delete checks, do not change thresholds, do not rewrite review verdicts. When a check cannot pass, stop and ask the user.
+- Do not run overnight training in `claude -p`; run long training as background Bash in an interactive conversation (model-training skill).

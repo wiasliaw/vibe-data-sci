@@ -1,38 +1,38 @@
-# 範圍說明（探索模式）
+# Scope brief (exploration mode)
 
-B1 的產出。使用者提供資料、領域背景、已知事項、在意的結果欄位，不提供具體假設。使用者確認後才進入 B2。文末的機器可讀區塊由 `scan.py` 讀取，內容必須與上面的文字一致。
+Output of B1. The user gives the data, the domain background, the known facts and the outcome column of interest, and gives no specific hypothesis. B2 starts only after the user confirms. `scan.py` reads the machine-readable block at the end; its content must match the text above.
 
-## 資料
+## Data
 
-（待填）資料是什麼、從哪裡來、一列代表什麼、涵蓋的時間範圍。
+[TO FILL] What the data is, where it comes from, what a row represents, the time range it covers.
 
-## 在意的結果
+## Outcome of interest
 
-（待填）結果欄位，以及使用者想了解它的什麼。
+[TO FILL] The outcome column, and what the user wants to learn about it.
 
-## 領域背景
+## Domain background
 
-（待填）使用者說的背景，與哪些決策可能因發現而改變。
+[TO FILL] The background the user gave, and which decisions a finding can change.
 
-## 已知事項
+## Known facts
 
-已知事項記在專案根目錄的 `known_facts.md`。與已知事項相同的發現不列入清單。
+Known facts are recorded in `known_facts.md` at the project root. Findings that are the same as a known fact are not in the list.
 
-## 不納入掃描的欄位
+## Columns excluded from the scan
 
-（待填）識別碼、事後才產生的欄位、使用者要求排除的欄位；沒有時寫「無」。
+[TO FILL] Identifiers, columns produced only after the fact, columns the user asks to exclude; write `none` when there are none.
 
-## 機器可讀區塊
+## Machine-readable block
 
 <!-- vds-scope:begin -->
 ```json
 {
-  "data": "（待填：data/raw/<名稱>.parquet）",
-  "outcome": "（待填：結果欄位）",
+  "data": "[TO FILL: data/raw/<name>.parquet]",
+  "outcome": "[TO FILL: outcome column]",
   "time_column": null,
   "group_column": null,
   "exclude_columns": [],
-  "decisions_affected": ["（待填）"]
+  "decisions_affected": ["[TO FILL]"]
 }
 ```
 <!-- vds-scope:end -->

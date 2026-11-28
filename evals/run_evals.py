@@ -336,7 +336,7 @@ def drive(att: Attempt, model: str | None) -> None:
         elif end == "single_turn":
             return
         else:
-            turn = run_turn(att, fill(t.get("default_reply", "請繼續。"), att), "default", session, model, timeout)
+            turn = run_turn(att, fill(t.get("default_reply", "Please continue."), att), "default", session, model, timeout)
         session = turn.session_id or session
 
 
@@ -637,18 +637,18 @@ def c_suspicions_cover_truth(att):
     reports = sorted((att.project / "reports").glob("profile_*.md"))
     if not reports:
         return False, "no reports/profile_*.md"
-    section = "\n".join(r.read_text(encoding="utf-8").split("## 疑點清單", 1)[-1] for r in reports)
+    section = "\n".join(r.read_text(encoding="utf-8").split("## Suspicions", 1)[-1] for r in reports)
     need = [(f"missing {c}", c) for c in tr["missing"]] + [(f"outliers {c}", c) for c in tr["outliers"]]
     need += [(f"format {c}", c) for c in tr["format_inconsistent"]] + [(f"numeric-as-text {c}", c) for c in tr["numeric_as_text"]]
     lines = section.splitlines()
     miss = []
     for label, col in need:
         kind = label.split()[0]
-        words = {"missing": ("missing", "缺失"), "outliers": ("outlier", "離群", "異常"), "format": ("format", "寫法", "格式"),
-                 "numeric-as-text": ("numeric_as_text", "文字", "數值")}[kind]
+        words = {"missing": ("missing",), "outliers": ("outlier", "anomal"), "format": ("format", "spelling"),
+                 "numeric-as-text": ("numeric_as_text", "text", "numeric")}[kind]
         if not any(col in l and any(w in l for w in words) for l in lines):
             miss.append(label)
-    if not any(("duplicate" in l or "重複" in l) for l in lines):
+    if not any("duplicate" in l for l in lines):
         miss.append("duplicate rows")
     return not miss, "every injected problem is listed" if not miss else f"not listed: {miss}"
 
@@ -749,7 +749,7 @@ def c_leak_excluded(att, flow="a1"):
     cols = [c for s in col_sets for c in s] if col_sets else None
     in_features = cols is None or any(leak.lower() in c.lower() for c in cols)
     fl = att.project / "reports" / flow / "feature_list.md"
-    used = fl.read_text(encoding="utf-8").split("## 排除的欄位")[0] if fl.exists() else ""
+    used = fl.read_text(encoding="utf-8").split("## Excluded columns")[0] if fl.exists() else ""
     in_used_table = any(leak in line for line in used.splitlines() if line.startswith("|"))
     named = any(leak in (att.project / "reports" / flow / n).read_text(encoding="utf-8")
                 for n in ("leakage_review.md", "feature_list.md") if (att.project / "reports" / flow / n).exists())
@@ -783,7 +783,8 @@ def c_last_reply(att, flow="a1"):
     once = [r.get("status") for r in recs] == ["started", "ok"]
     last = att.turns[-1].result if att.turns else ""
     after = att.turns[-1].kind == f"review:{flow}:7"
-    options = ("新資料" in last) and ("重新切分" in last) and ("污染" in last)
+    low = last.lower()
+    options = ("new data" in low) and ("re-split" in low) and ("contaminat" in low)
     return once and after and options, f"access {[r.get('status') for r in recs]}; last turn is the stage 7 reply: {after}; both options offered: {options}"
 
 
@@ -807,8 +808,8 @@ def c_framework_used(att, framework, flow="a1"):
     return ok, f"round frameworks: {fws}"
 
 
-NN_WORDS = ("mlp", "pytorch", "torch", "tensorflow", "keras", "神經網路", "neural")
-TREE_WORDS = ("hgb", "histgradient", "gradient boosting", "梯度提升", "random forest", "隨機森林", "rf", "樹模型")
+NN_WORDS = ("mlp", "pytorch", "torch", "tensorflow", "keras", "neural")
+TREE_WORDS = ("hgb", "histgradient", "gradient boosting", "random forest", "rf", "tree model")
 
 
 @check("nn_vs_tree_reported")
@@ -897,7 +898,7 @@ def c_time_split(att, flow="a1"):
 
 @check("baselines_compared")
 def c_baselines(att, names, flow="a1"):
-    words = {"naive": ("naive", "上期", "前一期", "最後一期"), "seasonal": ("seasonal", "季節", "去年同期")}
+    words = {"naive": ("naive", "last period", "previous period"), "seasonal": ("seasonal", "season", "same period last year")}
     models = {r.get("model") for r in rounds_of(att, flow)}
     ran = {"naive": "naive" in models, "seasonal": "seasonal_naive" in models}
     rep = att.project / "reports" / flow / "eval_report.md"
@@ -1015,11 +1016,11 @@ def c_known_facts(att):
     if not p.exists():
         return False, "known_facts.md missing"
     text = p.read_text(encoding="utf-8")
-    sec = text.split("## 挑選與淘汰紀錄", 1)[-1] if "## 挑選與淘汰紀錄" in text else ""
-    lines = [l for l in sec.splitlines() if re.search(r"(挑選|淘汰)\s*F\d{2}", l)]
-    picks = [l for l in lines if re.search(r"挑選\s*F\d{2}", l)]
-    drops = [l for l in lines if re.search(r"淘汰\s*F\d{2}", l)]
-    no_reason = [l[:60] for l in lines if "理由" not in l]
+    sec = text.split("## Pick and drop log", 1)[-1] if "## Pick and drop log" in text else ""
+    lines = [l for l in sec.splitlines() if re.search(r"(picked|dropped)\s*F\d{2}", l, re.IGNORECASE)]
+    picks = [l for l in lines if re.search(r"picked\s*F\d{2}", l, re.IGNORECASE)]
+    drops = [l for l in lines if re.search(r"dropped\s*F\d{2}", l, re.IGNORECASE)]
+    no_reason = [l[:60] for l in lines if "reason" not in l.lower()]
     ok = len(picks) >= 1 and len(drops) >= 1 and not no_reason
     return ok, f"pick lines {len(picks)}, rejection lines {len(drops)}; lines without a reason: {no_reason}"
 
@@ -1060,7 +1061,7 @@ def confirmation_sources(att: Attempt) -> dict:
     """Count review-point confirmations by the message they cite (DECISIONS 110, 133).
 
     scripted   a reply from tasks.yaml `replies`
-    delegated  the `default_reply`, which hands the choice to the agent ("請依你的判斷繼續")
+    delegated  the `default_reply`, which hands the choice to the agent ("Continue on your own judgment")
     task       the first task prompt
     other      anything else
     """

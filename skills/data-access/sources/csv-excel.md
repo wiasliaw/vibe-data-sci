@@ -1,31 +1,31 @@
-# 檔案來源：CSV、Excel、Parquet
+# File sources: CSV, Excel, Parquet
 
-狀態：已實測（`--source-type csv`、`excel`、`parquet`）。
+Status: tested (`--source-type csv`, `excel`, `parquet`).
 
 ## CSV
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/estimate_size.py --source-type csv --location /path/data.csv --target <目標欄位>
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/snapshot.py --name <名稱> --source-type csv --location /path/data.csv
+<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/estimate_size.py --source-type csv --location /path/data.csv --target <target column>
+<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/snapshot.py --name <name> --source-type csv --location /path/data.csv
 ```
 
-- 以每批 20 萬列串流讀取，超過記憶體預算的檔案也能抽樣，不會整份載入。
-- 欄位型態由 pandas 推斷；數字中有千分位逗號時會被讀成文字。不要在取數時修正，快照保留原貌，修正寫進階段 5 的清洗管線。理由：快照是原始資料的紀錄。
-- 編碼不是 UTF-8 時讀取會失敗。這時告訴使用者檔案編碼有問題，不要另存檔案再取數，因為來源紀錄要指向原始檔案。
+- The script streams the file in batches of 200,000 rows, so it can sample a file that is over the memory budget without loading it whole.
+- pandas infers the column types; numbers with thousands separators are read as text. Do not fix this when you fetch: the snapshot keeps the data as it is, and the fix goes into the cleaning pipeline of stage 5. Reason: the snapshot is the record of the raw data.
+- Reading fails when the encoding is not UTF-8. Then tell the user that the file encoding is a problem; do not save a copy of the file and fetch the copy, because the source record must point to the original file.
 
 ## Excel
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/snapshot.py --name <名稱> --source-type excel --location /path/book.xlsx --sheet all
+<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/snapshot.py --name <name> --source-type excel --location /path/book.xlsx --sheet all
 ```
 
-- `--sheet all`（預設）把所有工作表疊在一起，加上 `_sheet` 欄位記錄來源工作表。工作表欄位不同時，改成每個工作表各取一份快照：`--sheet <工作表名稱>`。
-- 整份讀進記憶體，不支援抽樣；超過預算時請使用者先另存成 CSV。
+- `--sheet all` (the default) stacks all sheets and adds a `_sheet` column that records the source sheet. When the sheets have different columns, take one snapshot per sheet instead: `--sheet <sheet name>`.
+- The whole file is read into memory, and sampling is not supported; when it is over the budget, ask the user to save it as CSV first.
 
 ## Parquet
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/snapshot.py --name <名稱> --source-type parquet --location /path/data.parquet
+<py> ${CLAUDE_PLUGIN_ROOT}/skills/data-access/scripts/snapshot.py --name <name> --source-type parquet --location /path/data.parquet
 ```
 
-以批次串流讀取，支援抽樣。
+The script streams the file in batches, and supports sampling.

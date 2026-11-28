@@ -1,27 +1,27 @@
-# 表格資料：基準、線性模型、樹模型
+# Tabular data: baselines, linear models, tree models
 
-## 每一輪
+## Each round
 
 ```sh
-<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train.py --round <N> --model <模型> [--params '<JSON>'] --change "<這輪改了什麼>"
+<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <flow> ${CLAUDE_PLUGIN_ROOT}/skills/model-training/scripts/train.py --round <N> --model <model> [--params '<JSON>'] --change "<what this round changed>"
 ```
 
-| `--model` | 分類 | 迴歸 | 說明 |
+| `--model` | Classification | Regression | Notes |
 |---|---|---|---|
-| `dummy` | 先驗分布 | 平均值 | 第 1 輪的基準 |
-| `logreg` | 是 | 否 | 標準化後的邏輯斯迴歸，基準之一 |
-| `ridge`、`linear` | 否 | 是 | 標準化後的線性模型，基準之一 |
-| `hgb` | 是 | 是 | `HistGradientBoosting`，表格資料的主力；原生處理缺失值 |
-| `rf` | 是 | 是 | 隨機森林 |
+| `dummy` | prior distribution | mean | the baseline for round 1 |
+| `logreg` | yes | no | logistic regression after standardization, one of the baselines |
+| `ridge`, `linear` | no | yes | linear model after standardization, one of the baselines |
+| `hgb` | yes | yes | `HistGradientBoosting`, the main model for tabular data; handles missing values natively |
+| `rf` | yes | yes | random forest |
 
-- 交叉驗證：分類用分層 K 折，迴歸用 K 折；切分是依群組時用 `GroupKFold`（特徵的列數必須等於開發集的列數）。`--folds` 預設 5。
-- 常見的單一改變：`hgb` 的 `{"learning_rate": 0.05, "max_iter": 400}`、`{"max_leaf_nodes": 63}`、`{"l2_regularization": 1.0}`；加或移除一組特徵（回到階段 5）；類別不平衡時 `{"class_weight": "balanced"}`。
-- 執行時間超過幾分鐘時，用背景 Bash 執行，讀該次執行輸出資料夾的 `progress.md`。
+- Cross-validation: stratified K-fold for classification, K-fold for regression; when the split is by group, `GroupKFold` (the number of feature rows must equal the number of development set rows). `--folds` defaults to 5.
+- Common single changes: for `hgb`, `{"learning_rate": 0.05, "max_iter": 400}`, `{"max_leaf_nodes": 63}`, `{"l2_regularization": 1.0}`; add or remove a group of features (back to stage 5); with class imbalance, `{"class_weight": "balanced"}`.
+- When a run takes more than a few minutes, run it with background Bash and read `progress.md` in the run folder of that run.
 
 ## GPU
 
-scikit-learn 的樹模型只用 CPU。XGBoost 與 LightGBM 的 GPU 訓練需要 CUDA，在 Apple Silicon 上無法使用（SPEC 11）；第一版的 `train.py` 不支援它們。
+scikit-learn tree models use only the CPU. GPU training for XGBoost and LightGBM needs CUDA and does not work on Apple Silicon (SPEC 11); the first version of `train.py` does not support them.
 
-## 讀結果
+## Reading the result
 
-`train.py` 回傳該輪的交叉驗證結果與 `status`。`status.stop` 不是 `null` 時停止建模，進入階段 7。`best_round` 是交叉驗證最好的一輪，階段 7 評估它。
+`train.py` returns the cross-validation result of the round and `status`. When `status.stop` is not `null`, stop modeling and go to stage 7. `best_round` is the round with the best cross-validation score; stage 7 evaluates it.

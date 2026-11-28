@@ -40,10 +40,10 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def agent_settings() -> str:
-    """Model choice from the user's settings; nothing else from them reaches the agent (DECISIONS 169).
+    """Model choice and runtime env from the user's settings; nothing else from them reaches the agent (DECISIONS 169).
 
     Agent sessions run with `--setting-sources project,local`, so the user's CLAUDE.md, rules, hooks,
-    plugins and output style stay out of the eval; the model, effort and subagent model stay the same.
+    plugins and output style stay out of the eval; the model, effort, subagent model and env stay the same.
     `--verbose` keeps the JSON output a list of events; the user's settings used to turn it on.
     """
     try:
@@ -51,9 +51,8 @@ def agent_settings() -> str:
     except (OSError, ValueError):
         d = {}
     s = {k: d[k] for k in ("model", "effortLevel", "alwaysThinkingEnabled") if k in d}
-    sub = (d.get("env") or {}).get("CLAUDE_CODE_SUBAGENT_MODEL")
-    if sub:
-        s["env"] = {"CLAUDE_CODE_SUBAGENT_MODEL": sub}
+    if d.get("env"):
+        s["env"] = d["env"]
     return json.dumps(s)
 TASKS_FILE = REPO / "evals" / "tasks.yaml"
 RUBRIC_FILE = REPO / "evals" / "rubric.md"

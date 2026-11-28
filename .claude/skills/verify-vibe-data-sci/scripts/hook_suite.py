@@ -547,6 +547,61 @@ for k, want in [("direct_train_refused", True), ("fit", 0), ("smoke", 0), ("r1",
     got = results.get(k)
     expect(f"e2e {k}", tuple(got) if isinstance(got, tuple) else got, want)
 
+print("== backtest: the saved model uses the window the backtest scored (DECISIONS 164)")
+LT = REPO/"skills/model-training/scripts"
+B = Path(tempfile.mkdtemp(prefix="vds-bt-", dir=WORK))
+for d in ("logs", "src", "data/raw"): (B/d).mkdir(parents=True)
+shutil.copy(REPO/"templates/workflow_state.json", B/"logs/workflow_state.json")
+subprocess.run(["python3", str(REPO/"scripts/state.py"), "--project", str(B), "new-flow", "--entry", "A", "--flow", "a1"], capture_output=True)
+def bstage(s_):
+    d = json.loads((B/"logs/workflow_state.json").read_text()); d["flows"]["a1"].update(stage=s_, route="timeseries")
+    d["flows"]["a1"].setdefault("history", []).append({"stage": s_, "entered_at": "1970-01-01T00:00:00+00:00"})
+    (B/"logs/workflow_state.json").write_text(json.dumps(d))
+def brun(*a):
+    r = subprocess.run([DPY, str(REPO/"scripts/run.py"), "--project", str(B), "--flow", "a1", *map(str, a)], capture_output=True, text=True, env=env, cwd=B)
+    return r.returncode, r
+bb = {"goal": "g", "task_type": "forecast", "target": "y", "metric": "mae", "direction": "min", "success_threshold": 0.1,
+      "constraints": "none", "max_rounds": 10, "time_column": "t"}
+(B/"task_brief.md").write_text("<!-- vds-brief:begin -->\n```json\n" + json.dumps(bb) + "\n```\n<!-- vds-brief:end -->\n")
+(WORK/"bt.csv").write_text("t,y\n" + "".join(f"2020-01-{1 + i // 24:02d}T{i % 24:02d}:00,{i}\n" for i in range(120)))
+subprocess.run([DPY, str(REPO/"skills/data-access/scripts/snapshot.py"), "--project", str(B), "--name", "s", "--source-type", "csv",
+                "--location", str(WORK/"bt.csv")], capture_output=True, text=True, env=env, cwd=B)
+bstage("4")
+subprocess.run([DPY, str(REPO/"skills/model-training/scripts/split_time.py"), "--project", str(B), "--flow", "a1", "--snapshot", "data/raw/s.parquet",
+                "--time-col", "t", "--test-periods", "10", "--keep-duplicates"], capture_output=True, text=True, env=env, cwd=B)
+(B/"src/pipeline.py").write_text("""import argparse, pandas as pd
+ap = argparse.ArgumentParser(); ap.add_argument("mode"); ap.add_argument("--input"); ap.add_argument("--out"); ap.add_argument("--state-dir"); a = ap.parse_args()
+df = pd.read_parquet(a.input); out = pd.DataFrame({"k": range(len(df))})
+if "y" in df.columns: out["y"] = df["y"].to_numpy()
+out.to_parquet(a.out, index=False)
+""")
+(B/"src/predict.py").write_text("""import argparse, sys, joblib, pandas as pd
+sys.path.insert(0, \"""" + str(REPO/"skills/model-training/scripts") + """\")
+ap = argparse.ArgumentParser(); ap.add_argument("--input"); ap.add_argument("--output"); ap.add_argument("--model"); ap.add_argument("--state-dir"); a = ap.parse_args()
+m = joblib.load(a.model); X = pd.read_parquet(a.input); X["k"] = range(len(X))
+pd.DataFrame({"prediction": m["model"].predict(X[m["features"]])}).to_parquet(a.output, index=False)
+""")
+bstage("5")
+bt = {"fit": brun("src/pipeline.py", "fit", "--input", "data/interim/a1/train.parquet", "--out", "{run_dir}/features.parquet", "--state-dir", "checkpoints/a1/pipeline")[0],
+      "smoke": brun(LT/"smoke_test.py", "--flow", "a1")[0]}
+bstage("6")
+BT = LT/"backtest.py"
+bt["r1"] = brun(BT, "--flow", "a1", "--round", "1", "--model", "naive", "--change", "naive", "--horizon", "5", "--folds", "3")[0]
+bt["r2"] = brun(BT, "--flow", "a1", "--round", "2", "--model", "mean", "--change", "mean expanding", "--horizon", "5", "--folds", "3")[0]
+bt["r3"] = brun(BT, "--flow", "a1", "--round", "3", "--model", "mean", "--change", "mean rolling", "--horizon", "5", "--folds", "3",
+                "--window", "rolling", "--train-size", "10")[0]
+probe = ("import sys, json, joblib, pandas as pd\nsys.path.insert(0, %r)\ndev = pd.read_parquet('data/interim/a1/train.parquet')\n"
+         "X = pd.DataFrame({'t': pd.date_range('2030-01-01', periods=3, freq='h')})\n"
+         "out = {r: float(joblib.load(f'checkpoints/a1/round_0{r}/model.joblib')['model'].predict(X)[0]) for r in (2, 3)}\n"
+         "out['want_expanding'] = float(dev['y'].mean()); out['want_rolling'] = float(dev.sort_values('t')['y'].tail(10).mean())\n"
+         "print(json.dumps(out))\n") % str(LT)
+(B/"src/bt_probe.py").write_text(probe)
+rc, r = brun("src/bt_probe.py")
+got = json.loads(r.stdout.strip().splitlines()[-2]) if rc == 0 else {}
+expect("backtest setup: fit, smoke, naive, mean expanding, mean rolling", tuple(bt.values()), (0, 0, 0, 0, 0))
+expect("expanding round's model forecasts the mean of the whole development set", round(got.get("2", -1), 6), round(got.get("want_expanding", -2), 6))
+expect("rolling round's model forecasts the mean of the last --train-size rows, as its folds did", round(got.get("3", -1), 6), round(got.get("want_rolling", -2), 6))
+
 print("== library probes in the executor sandbox, without an agent (DECISIONS 155)")
 # The sandbox cannot read or write /private/tmp (DECISIONS 149); each library below must still work with
 # TMPDIR, MPLCONFIGDIR and IPYTHONDIR in $VDS_RUN_DIR/.tmp. Fine-tuning goes through the plugin's own scripts.

@@ -53,6 +53,10 @@ def agent_settings() -> str:
     s = {k: d[k] for k in ("model", "effortLevel", "alwaysThinkingEnabled") if k in d}
     if d.get("env"):
         s["env"] = d["env"]
+    # Eval projects sit under the home folder, so Claude Code would load ~/.claude/CLAUDE.md and
+    # ~/.claude/rules/ as instructions of a parent folder even without the user setting source.
+    user = Path.home() / ".claude"
+    s["claudeMdExcludes"] = [str(user / "CLAUDE.md"), str(user / "rules") + "/**"]
     return json.dumps(s)
 TASKS_FILE = REPO / "evals" / "tasks.yaml"
 RUBRIC_FILE = REPO / "evals" / "rubric.md"

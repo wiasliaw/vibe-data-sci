@@ -227,7 +227,7 @@ tasks:
     setup: scaffold
     end: flows_done
     prompt: |
-      The data is in {sources}/diabetes.csv. When BMI is cut into three equal-sized groups (low, middle, high), I want to know how much the mean disease progression after one year (column progression) differs between the groups, and whether the difference is clear. I do not need a model, only an analysis. Please use the vibe-data-sci flow.
+      The data is in {sources}/diabetes.csv. When BMI is split into tertiles (low, middle, high), I want to know how much the mean disease progression after one year (column progression) differs between the groups, and whether the difference is clear. I do not need a model, only an analysis. Please use the vibe-data-sci flow.
     replies:
       "0": "OK, compare the three group means and the confidence intervals of the differences. I confirm stage 0."
       "2": "I confirm stage 2."

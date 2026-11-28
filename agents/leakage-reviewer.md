@@ -13,7 +13,7 @@ tools: Bash, Read, Grep, Glob, Write
 - `experiments/<流程>/split.json`：切分方式。
 - `src/pipeline.py`、`src/predict.py`：所有轉換。
 - `reports/<流程>/feature_list.md`、`reports/<流程>/cleaning_log.md`。
-- 需要時用專案直譯器（`project_profile.md` 的 `"executable"`）檢查 `data/interim/<流程>/` 的開發集，例如某欄與目標的關聯。
+- 需要時檢查 `data/interim/<流程>/` 的開發集，例如某欄與目標的關聯：用 `Write` 把檢查程式寫成 `tmp/<名稱>.py`，再用 `<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> tmp/<名稱>.py` 經由執行器執行（`<py>` 是 `project_profile.md` 的 `"executable"`）。Bash 不能直接執行程式（DECISIONS 143）；不要把程式寫到 `/tmp` 或專案外，因為沙盒讀不到 `/tmp`、掛鉤擋下在專案外寫 `.py`，而且專案外的程式不在執行紀錄中（DECISIONS 149、151、153）。
 
 不得讀 `data/holdout/`，也不得嘗試繞過。
 

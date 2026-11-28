@@ -12,7 +12,7 @@ tools: Bash, Read, Grep, Glob, Write
 - `known_facts.md`：使用者已知的事與過去的挑選、淘汰理由。
 - `reports/<流程>/candidates.json`、`findings.json`、`findings.md`。
 - `reports/profile_*.md`：欄位意義、資料製程的疑點。
-- 需要時用專案直譯器檢查 `data/interim/<流程>/scan.parquet` 與 `replicate.parquet`。
+- 需要時檢查 `data/interim/<流程>/scan.parquet` 與 `replicate.parquet`：用 `Write` 把檢查程式寫成 `tmp/<名稱>.py`，再用 `<py> ${CLAUDE_PLUGIN_ROOT}/scripts/run.py --flow <流程> tmp/<名稱>.py` 經由執行器執行（`<py>` 是 `project_profile.md` 的 `"executable"`）。Bash 不能直接執行程式（DECISIONS 143）；不要把程式寫到 `/tmp` 或專案外，因為沙盒讀不到 `/tmp`、掛鉤擋下在專案外寫 `.py`，而且專案外的程式不在執行紀錄中（DECISIONS 149、151、153）。
 
 不得讀 `data/holdout/`，確認集是留給入口 A 的。
 

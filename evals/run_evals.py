@@ -44,6 +44,7 @@ def agent_settings() -> str:
 
     Agent sessions run with `--setting-sources project,local`, so the user's CLAUDE.md, rules, hooks,
     plugins and output style stay out of the eval; the model, effort and subagent model stay the same.
+    `--verbose` keeps the JSON output a list of events; the user's settings used to turn it on.
     """
     try:
         d = json.loads((Path.home() / ".claude" / "settings.json").read_text(encoding="utf-8"))
@@ -237,7 +238,7 @@ def run_turn(att: Attempt, prompt: str, kind: str, session: str | None, model: s
     turn = Turn(n=n, prompt=prompt, kind=kind)
     cmd = ["claude", "-p", "--plugin-dir", str(REPO), "--output-format", "json",
            "--permission-mode", "bypassPermissions", "--strict-mcp-config",
-           "--setting-sources", "project,local", "--settings", agent_settings()]
+           "--setting-sources", "project,local", "--settings", agent_settings(), "--verbose"]
     if model:
         cmd += ["--model", model]
     if session:

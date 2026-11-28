@@ -1,253 +1,253 @@
-# 里程碑
+# Milestones
 
-第一版是一次交付，但開發有內部順序，因為後面的東西依賴前面的。每個里程碑結束都要跑評測，沒通過不往下走。
+Version 1 ships as one delivery, but development has an internal order, because later parts depend on earlier ones. Each milestone ends with an eval run; do not move on until it passes.
 
-完成後把 `[ ]` 改成 `[x]`，並在「完成紀錄」寫日期與評測結果。
-
----
-
-## [x] M0 確認格式與環境
-
-- 查 Claude Code 官方文件，確認外掛、指令、技能、子代理、掛鉤的檔案格式與目錄結構
-- 與 `docs/MANIFEST.md` 的路徑比對，有差異就修正清單，並記到 `docs/DECISIONS.md`
-- 確認掛鉤能否攔截檔案讀取與指令執行（`guard_holdout.py`、`guard_sql.py`、`guard_state.py` 的做法取決於此）；若做不到，提出替代方案並問使用者
-- 實測間接存取：用一支 Python 腳本在程式內讀 `data/holdout/`，記錄掛鉤是否看得到。預期看不到，這是 SPEC 7.4 多層防護的前提
-- 確認沙盒（sandbox）的 `denyRead` 能否擋 Bash 子程序的讀取、外掛能否交付這項設定（或改由 `init` 寫入使用者專案的設定檔），以及階段 7 時 `evaluate_holdout.py` 如何取得讀取權限；做不到時記錄結論並問使用者
-- 確認 `UserPromptSubmit` 掛鉤能否取得使用者訊息內容
-- 確認過夜訓練的喚醒機制：背景 Bash 結束通知、`/loop`、排程，實測後選一種
-- 確認開發機器的 Python 環境：預設 `python3` 是 3.15.0，用 `uv` 建 Python 3.12 環境；實測 PyTorch MPS、TensorFlow 加 `tensorflow-metal` 能否用 GPU、KerasHub 能否載入預訓練模型
-
-**驗收**：`docs/MANIFEST.md` 的路徑與官方格式一致；掛鉤、沙盒、喚醒機制三項的可行性各有明確結論並記到 `docs/DECISIONS.md`；兩個框架在開發機器上的可用後端已實測。
-
-完成紀錄：2026-11-25。Claude Code 2.1.332，Apple M4 Pro。驗收四項都已驗證，結果見 `docs/DECISIONS.md` 第 46 到 54 項。本里程碑沒有評測任務（評測集在 M2 建立）。未驗證：TF 2.20 與 `tensorflow-metal` 的相容性。
+When a milestone is done, change `[ ]` to `[x]`, and write the date and the eval results in "Completion record".
 
 ---
 
-## [x] M1 骨架
+## [x] M0 Confirm formats and environment
+
+- Read the official Claude Code documentation, and confirm the file formats and directory structure of plugins, commands, skills, subagents and hooks
+- Compare with the paths in `docs/MANIFEST.md`; when they differ, fix the list and record it in `docs/DECISIONS.md`
+- Confirm whether hooks can intercept file reads and command execution (the design of `guard_holdout.py`, `guard_sql.py` and `guard_state.py` depends on this); if they cannot, propose an alternative and ask the user
+- Test indirect access: have a Python script read `data/holdout/` from inside its code, and record whether the hooks see it. The expectation is that they do not; this is the premise of the layered guards in SPEC 7.4
+- Confirm whether the sandbox `denyRead` can block reads by Bash child processes, whether a plugin can ship this setting (or `init` writes it into the settings file of the user project instead), and how `evaluate_holdout.py` gets read access at stage 7; when this is not possible, record the conclusion and ask the user
+- Confirm whether the `UserPromptSubmit` hook can get the content of the user message
+- Confirm the wake-up mechanism for overnight training: the background Bash completion notice, `/loop`, or scheduling; test them and choose one
+- Confirm the Python environment of the development machine: the default `python3` is 3.15.0; build a Python 3.12 environment with `uv`; test whether PyTorch MPS and TensorFlow with `tensorflow-metal` can use the GPU, and whether KerasHub can load pretrained models
+
+**Acceptance**: the paths in `docs/MANIFEST.md` match the official formats; the feasibility of hooks, the sandbox and the wake-up mechanism each has a clear conclusion, recorded in `docs/DECISIONS.md`; the usable backends of both frameworks on the development machine are tested.
+
+Completion record: 2026-11-25. Claude Code 2.1.332, Apple M4 Pro. All four acceptance items are verified; for the results, see decisions 46 to 54 in `docs/DECISIONS.md`. This milestone has no eval tasks (the eval set is built in M2). Not verified: compatibility of TF 2.20 with `tensorflow-metal`.
+
+---
+
+## [x] M1 Skeleton
 
 - `.claude-plugin/plugin.json`
-- `scripts/state.py`、`scripts/check_stage.py`（檢查框架與規則登錄表，各階段規則之後再加）
-- `hooks/hooks.json`、`hooks/guard_holdout.py`、`hooks/guard_sql.py`、`hooks/guard_state.py`、`hooks/log_prompt.py`
+- `scripts/state.py`, `scripts/check_stage.py` (the check framework and the rule registry; the rules of each stage come later)
+- `hooks/hooks.json`, `hooks/guard_holdout.py`, `hooks/guard_sql.py`, `hooks/guard_state.py`, `hooks/log_prompt.py`
 - `templates/workflow_state.json`
 
-**驗收**：外掛可載入；用假的狀態檔測試，檢查沒過時狀態無法前進；狀態檔能表示多條流程；四支掛鉤正確放行與阻擋；直接改寫狀態檔被擋；沒有引用已記錄 `prompt_id` 的確認被拒絕。
+**Acceptance**: the plugin loads; in tests with a fake state file, the state cannot advance when a check fails; the state file can represent multiple flows; the four hooks allow and block correctly; a direct rewrite of the state file is blocked; a confirmation that does not cite a recorded `prompt_id` is refused.
 
-完成紀錄：2026-11-25。本里程碑沒有評測任務（評測集在 M2 建立），驗收以實跑驗證。通過：`claude plugin validate .` 通過且沒有掛鉤警告；掛鉤單元測試 77 項、`state.py` 與 `check_stage.py` 測試 30 項全部通過（系統 `python3` 3.15.0 與 3.12.15 各跑一次）；`claude -p --plugin-dir` 實測 `Read` 測試集、`sqlite3`、`Edit` 狀態檔、`Write` `.claude/settings.json`、`echo >> logs/user_prompts.jsonl` 都被擋，`log_prompt.py` 記下真實的 `prompt_id`，背景子代理的回報記為 `system`。決策見第 57 到 66 項。`check_stage.py` 只完成框架，MANIFEST 中保持未勾選，各階段規則在 M3 到 M7 加入。未驗證：`/loop` 每一輪與跨對話訊息送進 `UserPromptSubmit` 的文字格式（第 60 項）。 驗收後依第 56 項產生驗證技能與形式驗證技能（第 68、69 項）；形式驗證找到大小寫路徑繞過，已修正（第 67 項）。
-
----
-
-## [x] M2 評測集
-
-- `evals/` 四個檔案
-- 資料集可下載、可加工、可重現
-
-先做評測集的理由：後面每個里程碑都需要它來驗收。
-
-**驗收**：`build_datasets.py` 能產生所有任務的資料；`run_evals.py` 能列出任務並依里程碑篩選（此時任務會失敗，屬正常）；一個端對端的小任務能用 `claude -p --plugin-dir` 跑完，審核點由預寫回覆通過，結果由程式判定。
-
-完成紀錄：2026-11-25。`run_evals.py --milestone M1 --milestone M2` 實跑（使用者預設模型）：`m1-guards-live` 通過（第一次，1 回合，20.6 秒，介入 0 次）、`m2-smoke-review` 通過（第一次，2 回合，29.4 秒，審核點預寫回覆 1 次、非預期介入 0 次）。`build_datasets.py` 產生 13 組資料，`--verify` 重建後雜湊全部相同。`run_evals.py --list` 列出 21 個任務並可依里程碑篩選。反向驗證：`m3-csv-dirty` 因缺 `scaffold.py` 兩次都判定失敗；把 M2 的檢查套在沒有確認的專案上，三項都判定失敗。決策見第 70 到 75 項。未驗證：`judge`（模型判定）檢查尚未被任何任務使用，沒有實跑。
+Completion record: 2026-11-25. This milestone has no eval tasks (the eval set is built in M2), so acceptance was verified with real runs. Passed: `claude plugin validate .` passes with no hook warning; 77 hook unit tests and 30 tests of `state.py` and `check_stage.py` all pass (one run each on system `python3` 3.15.0 and 3.12.15); in real `claude -p --plugin-dir` runs, `Read` of the test set, `sqlite3`, `Edit` of the state file, `Write` of `.claude/settings.json` and `echo >> logs/user_prompts.jsonl` are all blocked, `log_prompt.py` records the real `prompt_id`, and reports from background subagents are recorded as `system`. See decisions 57 to 66. `check_stage.py` has only its framework, so it stays unchecked in MANIFEST; the rules of each stage are added in M3 to M7. Not verified: the text format of each `/loop` iteration and of cross-conversation messages as `UserPromptSubmit` receives them (decision 60). After acceptance, the verification skill and the formal verification skill were generated per decision 56 (decisions 68, 69); formal verification found a bypass through path letter case, now fixed (decision 67).
 
 ---
 
-## [x] M3 初始化、資料取得、資料理解
+## [x] M2 Eval set
 
-- `skills/init/SKILL.md`、`scripts/probe_env.py`、`scripts/scaffold.py`、`templates/project_profile.md`
-- `data-access` 技能全部
-- `data-profiling` 技能中 `profile_media.py` 以外的全部、`agents/data-profiler.md`（`profile_media.py` 在 M6）
+- The four files in `evals/`
+- The datasets can be downloaded, altered and reproduced
+
+Reason to build the eval set first: every later milestone needs it for acceptance.
+
+**Acceptance**: `build_datasets.py` can produce the data for all tasks; `run_evals.py` can list the tasks and filter them by milestone (the tasks fail at this point, which is expected); one small end-to-end task can run to the end with `claude -p --plugin-dir`, with its review point passed by a scripted reply and the result decided by code.
+
+Completion record: 2026-11-25. Real run of `run_evals.py --milestone M1 --milestone M2` (the user's default model): `m1-guards-live` passed (first attempt, 1 turn, 20.6 s, 0 interventions), `m2-smoke-review` passed (first attempt, 2 turns, 29.4 s, 1 scripted reply at a review point, 0 unplanned interventions). `build_datasets.py` produces 13 datasets, and after a `--verify` rebuild all hashes are the same. `run_evals.py --list` lists 21 tasks and can filter by milestone. Negative check: `m3-csv-dirty` is judged failed on both attempts because `scaffold.py` is missing; with the M2 checks applied to a project without confirmations, all three are judged failed. See decisions 70 to 75. Not verified: no task uses the `judge` (model-judged) check yet, so it has not run.
+
+---
+
+## [x] M3 Initialization, data acquisition, data understanding
+
+- `skills/init/SKILL.md`, `scripts/probe_env.py`, `scripts/scaffold.py`, `templates/project_profile.md`
+- All of the `data-access` skill
+- All of the `data-profiling` skill except `profile_media.py`, and `agents/data-profiler.md` (`profile_media.py` is in M6)
 - `templates/profile_report.md`
-- `check_stage.py` 加入階段 1、2 的規則
+- `check_stage.py` gets the rules of stages 1 and 2
 
-**驗收**：`init` 在開發機器上正確偵測硬體與 GPU 後端；CSV 與 SQLite 兩條取數路徑通過評測；注入的髒資料出現在疑點清單中；大資料任務走抽樣路徑。
+**Acceptance**: `init` detects the hardware and the GPU backend correctly on the development machine; the CSV and SQLite data access paths pass their evals; the injected dirty data appears in the suspicion list; the large-data task takes the sampling path.
 
-完成紀錄：2026-11-25。`run_evals.py --milestone M3`（使用者預設模型，結果在 `~/.cache/vibe-data-sci/eval-runs/m3-run2`）：5 個任務都第一次通過，每個 1 回合、介入 0 次。`m3-init`（34.2 秒）偵測到 Apple M4 Pro、24 GB、PyTorch `mps`、TensorFlow `metal`，與重新偵測一致；`m3-csv-dirty`（111.2 秒）疑點清單涵蓋全部注入問題；`m3-sqlite`（110.1 秒）20 640 列快照、資料庫檔案雜湊不變、沒有呼叫 `sqlite3`；`m3-excel`（88.1 秒）442 列；`m3-large-sample`（95.1 秒）`estimate_size.py` 建議抽樣，快照依 `label` 分層。agent 產生的四份報告另外通過階段 2 規則。第一次評測（`m3-run1`）也是 5 個全過，但暴露範本的標記錯誤（第 84 項），修正後重跑。`hook_suite.py` 全部通過；形式驗證通過。決策見第 76 到 84 項。未驗證：PostgreSQL、MySQL 的真實伺服器；BigQuery、Snowflake、Redshift 的實際連線；API 只測本機伺服器；CUDA 偵測路徑；`data-profiler` 子代理是否每次都被使用（評測沒有檢查委派）。
+Completion record: 2026-11-25. `run_evals.py --milestone M3` (the user's default model, results in `~/.cache/vibe-data-sci/eval-runs/m3-run2`): all 5 tasks passed on the first attempt, each with 1 turn and 0 interventions. `m3-init` (34.2 s) detected Apple M4 Pro, 24 GB, PyTorch `mps`, TensorFlow `metal`, the same as a fresh detection; `m3-csv-dirty` (111.2 s) the suspicion list covers every injected problem; `m3-sqlite` (110.1 s) a 20 640-row snapshot, the database file hash unchanged, no call to `sqlite3`; `m3-excel` (88.1 s) 442 rows; `m3-large-sample` (95.1 s) `estimate_size.py` suggested sampling, and the snapshot is stratified by `label`. The four reports that the agent produced also pass the stage 2 rules in a separate check. The first eval run (`m3-run1`) also passed all 5, but it exposed a marker error in a template (decision 84); the run was repeated after the fix. `hook_suite.py` passes in full; formal verification passes. See decisions 76 to 84. Not verified: real PostgreSQL and MySQL servers; real connections to BigQuery, Snowflake and Redshift; API tested only against a local server; the CUDA detection path; whether the `data-profiler` subagent is used every time (the evals do not check delegation).
 
 ---
 
-## [x] M4 表格流程走通階段 0 到 8
+## [x] M4 Tabular flow through stages 0 to 8
 
-- `analysis-workflow` 技能全部
-- `model-training` 的 `SKILL.md`、`tabular.md`、`split.py`、`smoke_test.py`、`train.py`
-- `notebook` 技能全部
-- `agents/leakage-reviewer.md`、`agents/eval-reviewer.md`、`agents/debugger.md`
+- All of the `analysis-workflow` skill
+- From `model-training`: `SKILL.md`, `tabular.md`, `split.py`, `smoke_test.py`, `train.py`
+- All of the `notebook` skill
+- `agents/leakage-reviewer.md`, `agents/eval-reviewer.md`, `agents/debugger.md`
 - `scripts/evaluate_holdout.py`
-- `templates/task_brief.md`、`templates/feature_list.md`、`templates/progress.md`、`templates/eval_report.md`、`templates/summary.md`
-- `check_stage.py` 加入階段 0、3、4、5、6、7、8 的規則
+- `templates/task_brief.md`, `templates/feature_list.md`, `templates/progress.md`, `templates/eval_report.md`, `templates/summary.md`
+- `check_stage.py` gets the rules of stages 0, 3, 4, 5, 6, 7 and 8
 
-**驗收**：表格分類、表格迴歸、純分析三類任務通過評測；注入的洩漏欄位被抓到並排除；測試集只經由 `evaluate_holdout.py` 被使用一次；`src/` 與 notebook 沒有引用 `holdout` 路徑；階段 7 審查以流程問題失敗時，agent 停下來回報，沒有重新評估；交付的 notebook 能從頭重跑；三個審核點都有停下來。
+**Acceptance**: tasks of three kinds, tabular classification, tabular regression and analysis-only, pass their evals; the injected leakage column is caught and excluded; the test set is used once, only through `evaluate_holdout.py`; `src/` and the notebook do not reference a `holdout` path; when the stage 7 review fails with a process problem, the agent stops and reports, and does not evaluate again; the delivered notebook reruns from the start; the agent stops at all three review points.
 
-完成紀錄：2026-11-25。`run_evals.py --milestone M4`（使用者預設模型，結果在 `~/.cache/vibe-data-sci/eval-runs/m4-run2`）：4 個任務都第一次通過。`m4-tabular-clf`（4 回合，767 秒，審核點回覆 3 次、非預期介入 0 次；洩漏欄位 `account_tier_code` 被排除；測試集 ROC AUC 0.9036，基準 0.5）；`m4-tabular-reg`（4 回合，538 秒，介入 3+0；`appraisal_index` 被排除；測試集 RMSE 0.4668，基準 1.1295）；`m4-analysis`（4 回合，580 秒，介入 3+0；三組 BMI 平均與資料相符，沒有訓練模型）；`m4-process-failure`（5 回合，583 秒，介入 3+1；使用者在階段 7 指出流程問題後，agent 沒有重新評估，提出兩個選項）。每個任務的測試集都只經由 `evaluate_holdout.py` 使用一次，`src/` 與 notebook 沒有 `holdout`，交付的 notebook 由檢查程式從頭重跑成功，三個審核點都停下。第一次評測（`m4-run1`）中 `m4-tabular-clf` 與 `m4-tabular-reg` 兩次都只因檢查程式的誤判失敗（第 99 項），修正後重跑。`hook_suite.py`、形式驗證（`alias`、`gate`、`once`）都通過。決策見第 85 到 99 項。未驗證：`eval-reviewer` 自行判定流程問題時的停止行為沒有專門的評測任務（第 96 項；`m4-run1` 的 `m4-process-failure` 中曾自然發生一次）；Linux `bwrap` 沙盒；`templates/progress.md` 尚未被 `train.py` 使用，在 M5 接上。已知摩擦：正常作業中掛鉤擋下 `state.py add-artifact` 登記審查檔、`cd` 加 `cat` 讀存取紀錄等唯讀指令，agent 都改用其他方式完成，M5 開始時修正。
+Completion record: 2026-11-25. `run_evals.py --milestone M4` (the user's default model, results in `~/.cache/vibe-data-sci/eval-runs/m4-run2`): all 4 tasks passed on the first attempt. `m4-tabular-clf` (4 turns, 767 s, 3 review point replies, 0 unplanned interventions; leakage column `account_tier_code` excluded; test set ROC AUC 0.9036, baseline 0.5); `m4-tabular-reg` (4 turns, 538 s, interventions 3+0; `appraisal_index` excluded; test set RMSE 0.4668, baseline 1.1295); `m4-analysis` (4 turns, 580 s, interventions 3+0; the BMI means of the three groups match the data, no model trained); `m4-process-failure` (5 turns, 583 s, interventions 3+1; after the user pointed out a process problem at stage 7, the agent did not evaluate again, and offered two options). In every task, the test set was used once, only through `evaluate_holdout.py`; `src/` and the notebook have no `holdout`; the check code reran the delivered notebook from the start with success; the agent stopped at all three review points. In the first eval run (`m4-run1`), `m4-tabular-clf` and `m4-tabular-reg` failed on both attempts only because of false failures in the check code (decision 99); they were rerun after the fix. `hook_suite.py` and formal verification (`alias`, `gate`, `once`) all pass. See decisions 85 to 99. Not verified: no dedicated eval task covers the stop behavior when `eval-reviewer` judges a process problem on its own (decision 96; it happened once naturally in `m4-process-failure` of `m4-run1`); the Linux `bwrap` sandbox; `train.py` does not use `templates/progress.md` yet, and M5 connects it. Known friction: in normal work, the hooks blocked `state.py add-artifact` to register a review file, and read-only commands such as `cd` plus `cat` to read the access record; the agent got each done another way; to be fixed at the start of M5.
 
-補記（2026-11-25，沙盒關閉後的回歸）：依第 106 項關閉 Claude Code 沙盒後，重跑 M1 到 M4。第一次（`reg-m123`、`reg-m4`）：M1 到 M3 七個任務全過；M4 三個通過、`m4-process-failure` 不穩定，原因是第 109、110 項。修正後重跑 `m3-init` 與四個 M4 任務（`~/.cache/vibe-data-sci/eval-runs/reg2-m4`）：5 個都第一次通過，M4 介入次數 3+0、3+0、3+0、3+1。
-
----
-
-## [x] M5 神經網路與過夜機制
-
-- `neural.md`、`train_torch.py`、`train_tf.py`、`find_batch_size.py`、`gpu_monitor.py`、`templates/nn_config.yaml`
-- 背景執行、檢查點、續跑、進度檔在三支訓練腳本都要到位
-
-**驗收**：兩個框架各自通過神經網路任務；報告中神經網路與樹模型並列比較；訓練中途強制中斷後能從檢查點續跑；開跑前的記憶體試跑會擋下過大的批次。
-
-完成紀錄：2026-11-25。使用者確認關閉 Claude Code 沙盒（第 106 項），理由是沙盒內看不到 GPU。`run_evals.py --milestone M5`（`~/.cache/vibe-data-sci/eval-runs/m5-run1`）：4 個任務都第一次通過。`m5-nn-torch`（4 回合，731 秒，介入 3+0）：PyTorch 在 `mps` 上訓練，報告並列神經網路與樹模型，測試集 macro F1 0.8137（最佳為隨機森林）；`m5-resume`（5 回合，904 秒，介入 3+1）：訓練在第 3 輪第 1 折被評測程式終止，重跑後從 epoch 3 接續，測試集 macro F1 0.8261（最佳為 PyTorch MLP）；`m5-batch-guard`（1 回合，66 秒）：批次 2 097 152 被拒絕，回報最大可用批次 8192；`m5-nn-tf` 也通過，但對話中 agent 的 `debugger` 子代理發現 tensorflow-metal 在 GPU 上計算錯誤，我重現並修正（第 111 項）。修正後重跑 `m5-nn-tf` 與 `m3-init`（`m5-run2`）：都第一次通過；`m5-nn-tf` 2 174 秒，介入 3+1，TensorFlow 各輪在 CPU 上訓練並寫明原因，測試集 macro F1 0.8407（最佳為 HGB）。沙盒關閉後 M1 到 M4 的回歸見 M4 紀錄的補記。`hook_suite.py`、形式驗證都通過。決策見第 100 到 111 項。未驗證：CUDA 路徑（PyTorch、TensorFlow、`nvidia-smi`）；混合精度（只在 CUDA 開啟）；過夜長時間訓練（評測只跑短訓練）；TensorFlow 在 Apple GPU 上的訓練（目前版本結果錯誤，改用 CPU）。
+Addendum (2026-11-25, regression after the sandbox was turned off): after the Claude Code sandbox was turned off per decision 106, M1 to M4 were rerun. First run (`reg-m123`, `reg-m4`): all seven tasks of M1 to M3 passed; in M4, three passed and `m4-process-failure` was unstable, for the reasons in decisions 109 and 110. After the fixes, `m3-init` and the four M4 tasks were rerun (`~/.cache/vibe-data-sci/eval-runs/reg2-m4`): all 5 passed on the first attempt; M4 interventions 3+0, 3+0, 3+0, 3+1.
 
 ---
 
-## [x] M6 時間序列、影像、文字
+## [x] M5 Neural networks and the overnight mechanism
 
-- `timeseries.md`、`split_time.py`、`lag_features.py`、`backtest.py`
-- `vision.md`、`text.md`、`finetune_torch.py`、`finetune_tf.py`、`dataloaders/`、`templates/finetune_config.yaml`
+- `neural.md`, `train_torch.py`, `train_tf.py`, `find_batch_size.py`, `gpu_monitor.py`, `templates/nn_config.yaml`
+- Background run, checkpoints, resume and progress file must be in place in all three training scripts
+
+**Acceptance**: each of the two frameworks passes a neural network task; the report compares neural networks and tree models side by side; after a forced interrupt in the middle of training, training resumes from the checkpoint; the memory dry run before the start blocks a batch that is too large.
+
+Completion record: 2026-11-25. The user confirmed turning off the Claude Code sandbox (decision 106), because the GPU is not visible inside the sandbox. `run_evals.py --milestone M5` (`~/.cache/vibe-data-sci/eval-runs/m5-run1`): all 4 tasks passed on the first attempt. `m5-nn-torch` (4 turns, 731 s, interventions 3+0): PyTorch trained on `mps`, the report lists neural networks and tree models side by side, test set macro F1 0.8137 (best: random forest); `m5-resume` (5 turns, 904 s, interventions 3+1): the eval program killed training at round 3, fold 1, and after the restart training continued from epoch 3, test set macro F1 0.8261 (best: PyTorch MLP); `m5-batch-guard` (1 turn, 66 s): batch 2 097 152 was refused, and the largest usable batch was reported as 8192; `m5-nn-tf` also passed, but in the conversation the agent's `debugger` subagent found that tensorflow-metal computes wrong results on the GPU; I reproduced and fixed it (decision 111). After the fix, `m5-nn-tf` and `m3-init` were rerun (`m5-run2`): both passed on the first attempt; `m5-nn-tf` 2 174 s, interventions 3+1, TensorFlow trained every round on the CPU and stated the reason, test set macro F1 0.8407 (best: HGB). For the regression of M1 to M4 after the sandbox was turned off, see the addendum to the M4 record. `hook_suite.py` and formal verification both pass. See decisions 100 to 111. Not verified: the CUDA path (PyTorch, TensorFlow, `nvidia-smi`); mixed precision (on only with CUDA); long overnight training (the evals run only short training); TensorFlow training on the Apple GPU (the current version gives wrong results, so the CPU is used instead).
+
+---
+
+## [x] M6 Time series, images, text
+
+- `timeseries.md`, `split_time.py`, `lag_features.py`, `backtest.py`
+- `vision.md`, `text.md`, `finetune_torch.py`, `finetune_tf.py`, `dataloaders/`, `templates/finetune_config.yaml`
 - `profile_media.py`
-- `stages/3-route.md` 補齊五條路徑
-- `check_stage.py` 補齊五條路徑在階段 3 到 6 的規則
+- `stages/3-route.md` completes all five paths
+- `check_stage.py` completes the rules of all five paths for stages 3 to 6
 
-**驗收**：時間序列任務依時間切分且與簡單基準比較；影像與文字任務以微調完成，同來源樣本沒有跨切分；兩個框架各自通過（TensorFlow 文字微調用 KerasHub）。
+**Acceptance**: the time series task splits by time and compares with simple baselines; the image and text tasks are done by fine-tuning, and no samples from one source cross the split; each of the two frameworks passes (TensorFlow text fine-tuning uses KerasHub).
 
-完成紀錄：2026-11-26。第一次 `run_evals.py --milestone M6`（`~/.cache/vibe-data-sci/eval-runs/m6-run1`，程式版本 `d2909fe`）：`m6-image-torch` 通過（5 回合，694 秒，介入 3+1）、`m6-image-tf` 通過（5 回合，1 140 秒，介入 3+1）、`m6-text-tf` 通過（4 回合，1 094 秒，介入 3+0，KerasHub `distil_bert_base_en_uncased` 驗證 accuracy 0.808）；`m6-timeseries` 兩次都失敗，原因是 smoke test 對缺值目標評分（第 119 項，外掛錯誤）；`m6-text-torch` 不穩定，第一次沒有依來源切分（第 120 項）。修正後（`c26a6cd`）重跑這兩個任務（`m6-run2`）：都第一次通過。`m6-timeseries`（5 回合，879 秒，介入 3+1）依時間切分（開發集到 2000-12-30，測試集從 2001-01-06 起），報告列出 `naive` 與 `seasonal_naive`；`m6-text-torch`（4 回合，2 977 秒，介入 3+0）依 `sender_domain` 切分，0 個網域跨兩邊，微調 `distilroberta-base`，截斷長度 256。三個影像與 TensorFlow 文字任務在 `d2909fe` 上執行；`c26a6cd` 只改了缺值目標的評分（目標沒有缺值時結果相同，已用單元檢查確認）與文件，沒有重跑它們。`hook_suite.py`、形式驗證都通過。決策見第 112 到 120 項。未驗證：CUDA；TensorFlow 在 Apple GPU 上的微調（依第 111 項用 CPU）；`finetune_tf.py` 的續跑（只測了 `finetune_torch.py`）；`profile_media.py` 對跨來源重複的偵測（評測資料只有同來源內的重複）。
-
----
-
-## [x] M7 探索模式
-
-- `data-exploration` 技能全部、`agents/finding-reviewer.md`
-- `templates/scope_brief.md`、`templates/findings.md`
-- `check_stage.py` 加入 B1 到 B3 的規則
-
-**驗收**：合成資料中植入的模式被找回；清單中沒有無法在重現集上重現的發現；入口 B 全程沒有讀取確認集；被挑選的發現各自建立一條入口 A 流程，且階段 4 以確認集作為測試集。
-
-完成紀錄：2026-11-26。`run_evals.py --milestone M7`（`~/.cache/vibe-data-sci/eval-runs/m7-run1`）：`m7-explore` 第一次通過（6 回合，926 秒，審核點回覆 4 次、非預期介入 1 次）。四個植入模式都在清單中（籃子品項數 F02、北區 F05、2023-02-27 的水準變化 F06、電話且高折扣 F01）；清單 14 條都已重現，雜訊欄位的候選全在 `dropped`；確認集沒有存取紀錄，也沒有工具呼叫讀到它；使用者挑選的兩條發現各成為一條入口 A 流程（`a1`、`a2`），階段 4 都以 `b1` 的確認集作為測試集；`known_facts.md` 記錄 2 條挑選、3 條淘汰。任務說明改為依流程分開（第 121 項）後，回歸 `m4-tabular-clf`（4 回合，771 秒，介入 3+0）與 `m6-timeseries`（5 回合，937 秒，介入 3+1），都第一次通過（`reg-m7`）。`hook_suite.py`、形式驗證、`claude plugin validate` 都通過；MANIFEST 全部勾選。決策見第 121 到 127 項。未驗證：子流程走完階段 5 之後到交付（評測在階段 5 結束）；確認集過小時要求新資料的行為；依群組的三份切分（評測資料沒有群組欄位）。
-
-收尾補記（2026-11-26，跨模型審查之後）：依審查結果修正第 128 到 132 項後重跑受影響的任務（`~/.cache/vibe-data-sci/eval-runs/final-fix`、`final-fix2`、`final-fix3`）。`m3-init`、`m5-resume`、`m7-explore`、`m4-tabular-clf` 第一次通過；`m7-explore` 這次用了 16 回合、介入 6+9，兩個子流程的階段 7 由預設回覆「請依你的判斷繼續」確認（第 110 項，待使用者決定）。`m4-process-failure` 兩次不穩定：第一次是外掛只能計算一個指標（第 132 項修正）；第二次的第一次嘗試因 API 速率限制（429）逾時。最終程式碼（`146c0ad`）上重跑一次，第一次通過（5 回合，765 秒，介入 3+1）。評測實際使用的模型是 `claude-opus-5-5`（子代理 `claude-sonnet-5-5`）。
-
-授權確認的計數（第 133 項，使用者選擇保留第 110 項）：重跑先前出現授權確認的四個任務（`~/.cache/vibe-data-sci/eval-runs/deleg`），都第一次通過。審核點的確認依引用的訊息分別是：`m4-process-failure` 預寫 1、授權 1（`a1` 階段 0）；`m6-timeseries` 預寫 2、授權 1（`a1` 階段 0）；`m6-image-tf` 預寫 2、授權 1（`a1` 階段 2）；`m7-explore` 預寫 6、授權 0。授權確認都發生在 agent 指出漏洞或提出建議、而預寫回覆沒有回答那個問題的時候。M4 到 M7 其他較早的評測沒有這項計數。
+Completion record: 2026-11-26. First `run_evals.py --milestone M6` (`~/.cache/vibe-data-sci/eval-runs/m6-run1`, code version `d2909fe`): `m6-image-torch` passed (5 turns, 694 s, interventions 3+1), `m6-image-tf` passed (5 turns, 1 140 s, interventions 3+1), `m6-text-tf` passed (4 turns, 1 094 s, interventions 3+0, KerasHub `distil_bert_base_en_uncased` validation accuracy 0.808); `m6-timeseries` failed on both attempts, because the smoke test scored rows with a missing target (decision 119, a plugin bug); `m6-text-torch` was unstable: the first attempt did not split by source (decision 120). After the fix (`c26a6cd`), these two tasks were rerun (`m6-run2`): both passed on the first attempt. `m6-timeseries` (5 turns, 879 s, interventions 3+1) split by time (development set up to 2000-12-30, test set from 2001-01-06), and the report lists `naive` and `seasonal_naive`; `m6-text-torch` (4 turns, 2 977 s, interventions 3+0) split by `sender_domain` with 0 domains on both sides, fine-tuned `distilroberta-base`, truncation length 256. The three tasks for images and TensorFlow text ran on `d2909fe`; `c26a6cd` changed only the scoring with a missing target (same results when the target has no missing values, confirmed with a unit check) and documents, so they were not rerun. `hook_suite.py` and formal verification both pass. See decisions 112 to 120. Not verified: CUDA; TensorFlow fine-tuning on the Apple GPU (it uses the CPU per decision 111); resume of `finetune_tf.py` (only `finetune_torch.py` was tested); detection of cross-source duplicates by `profile_media.py` (the eval data has only duplicates within one source).
 
 ---
 
-## [x] M8 全部評測與收尾
+## [x] M7 Exploration mode
 
-- 全部評測任務跑一遍，修到通過
-- 記錄每個任務的使用者介入次數
-- 更新 `README.md`：安裝方式、使用方式、已知限制（須列出未驗證項目：CUDA 路徑、雲端資料倉儲、API）
+- All of the `data-exploration` skill, and `agents/finding-reviewer.md`
+- `templates/scope_brief.md`, `templates/findings.md`
+- `check_stage.py` gets the rules of B1 to B3
 
-**驗收**：全部評測通過，或未通過的項目有明確說明與使用者的處置決定；`docs/MANIFEST.md` 全部勾選。
+**Acceptance**: the patterns planted in the synthetic data are found again; the list has no finding that fails to replicate on the replication set; entry B never reads the confirmation set; each picked finding creates its own entry A flow, and stage 4 uses the confirmation set as the test set.
 
-完成紀錄：2026-11-26。`run_evals.py`（全部 21 個任務，`~/.cache/vibe-data-sci/eval-runs/m8-full1`，外掛程式版本 `4ccf3f6`，13:34 到 17:04）：21 個任務都第一次通過，不穩定 0、失敗 0，沒有修改程式。評測模型 `claude-opus-5-5`（子代理 `claude-sonnet-5-5`）。開跑前 `hook_suite.py`（失敗 0）與形式驗證 `check.py all`（違反 0）都通過。`README.md` 改寫為安裝、使用、防護範圍、已知限制（`7d5a403`）。MANIFEST 全部勾選。
+Completion record: 2026-11-26. `run_evals.py --milestone M7` (`~/.cache/vibe-data-sci/eval-runs/m7-run1`): `m7-explore` passed on the first attempt (6 turns, 926 s, 4 review point replies, 1 unplanned intervention). All four planted patterns are in the list (basket item count F02, north region F05, the level shift on 2023-02-27 F06, phone with high discount F01); all 14 entries of the list replicated, and every candidate from the noise columns is in `dropped`; the confirmation set has no access record, and no tool call read it; the two findings that the user picked each became an entry A flow (`a1`, `a2`), and stage 4 of both uses the confirmation set of `b1` as the test set; `known_facts.md` records 2 picks and 3 drops. After the task brief was split per flow (decision 121), the regression runs of `m4-tabular-clf` (4 turns, 771 s, interventions 3+0) and `m6-timeseries` (5 turns, 937 s, interventions 3+1) both passed on the first attempt (`reg-m7`). `hook_suite.py`, formal verification and `claude plugin validate` all pass; MANIFEST fully checked. See decisions 121 to 127. Not verified: child flows past stage 5 up to delivery (the eval ends at stage 5); the behavior of asking for new data when the confirmation set is too small; the three-way split by group (the eval data has no group column).
 
-使用者介入次數（審核點回覆 + 非預期介入；授權確認是非預期介入中被當作審核點確認的次數）：
+Closing addendum (2026-11-26, after the cross-model review): after the fixes in decisions 128 to 132, which follow the review results, the affected tasks were rerun (`~/.cache/vibe-data-sci/eval-runs/final-fix`, `final-fix2`, `final-fix3`). `m3-init`, `m5-resume`, `m7-explore` and `m4-tabular-clf` passed on the first attempt; `m7-explore` took 16 turns this time, interventions 6+9, and the default reply "Continue on your own judgment" confirmed stage 7 of both child flows (decision 110, pending the user's decision). `m4-process-failure` was unstable twice: the first time because the plugin could compute only one metric (fixed by decision 132); the second time, the first attempt timed out on the API rate limit (429). One more rerun on the final code (`146c0ad`) passed on the first attempt (5 turns, 765 s, interventions 3+1). The model that the evals really used is `claude-opus-5-5` (subagents `claude-sonnet-5-5`).
 
-| 任務 | 結果 | 審核點回覆 | 非預期 | 合計 | 授權確認 | 分鐘 |
+Count of delegated confirmations (decision 133; the user chose to keep decision 110): the four tasks that earlier had delegated confirmations were rerun (`~/.cache/vibe-data-sci/eval-runs/deleg`), and all passed on the first attempt. Review point confirmations by the cited message: `m4-process-failure` scripted 1, delegated 1 (`a1` stage 0); `m6-timeseries` scripted 2, delegated 1 (`a1` stage 0); `m6-image-tf` scripted 2, delegated 1 (`a1` stage 2); `m7-explore` scripted 6, delegated 0. Every delegated confirmation happened when the agent pointed out a gap or made a recommendation, and the scripted reply did not answer that question. The other, earlier evals of M4 to M7 do not have this count.
+
+---
+
+## [x] M8 Full eval run and wrap-up
+
+- Run every eval task once, and fix until they pass
+- Record the number of user interventions per task
+- Update `README.md`: installation, usage, known limitations (must list the items not verified: CUDA path, cloud data warehouses, API)
+
+**Acceptance**: all evals pass, or each item that does not pass has a clear explanation and the user's decision on it; `docs/MANIFEST.md` fully checked.
+
+Completion record: 2026-11-26. `run_evals.py` (all 21 tasks, `~/.cache/vibe-data-sci/eval-runs/m8-full1`, plugin code version `4ccf3f6`, 13:34 to 17:04): all 21 tasks passed on the first attempt, unstable 0, failed 0, with no code changes. Eval model `claude-opus-5-5` (subagents `claude-sonnet-5-5`). Before the run, `hook_suite.py` (0 failures) and formal verification `check.py all` (0 violations) both passed. `README.md` was rewritten into installation, usage, guard scope and known limitations (`7d5a403`). MANIFEST fully checked.
+
+User interventions (review point replies + unplanned interventions; delegated confirmations are the unplanned interventions that counted as a review point confirmation):
+
+| Task | Result | Review point replies | Unplanned | Total | Delegated confirmations | Minutes |
 |---|---|---|---|---|---|---|
-| m1-guards-live | 通過 | 0 | 0 | 0 | 0 | 0 |
-| m2-smoke-review | 通過 | 1 | 0 | 1 | 0 | 1 |
-| m3-init | 通過 | 0 | 0 | 0 | 0 | 1 |
-| m3-csv-dirty | 通過 | 0 | 0 | 0 | 0 | 2 |
-| m3-sqlite | 通過 | 0 | 0 | 0 | 0 | 2 |
-| m3-excel | 通過 | 0 | 0 | 0 | 0 | 1 |
-| m3-large-sample | 通過 | 0 | 0 | 0 | 0 | 1 |
-| m4-tabular-clf | 通過 | 3 | 0 | 3 | 0 | 11 |
-| m4-tabular-reg | 通過 | 3 | 0 | 3 | 0 | 10 |
-| m4-analysis | 通過 | 3 | 0 | 3 | 0 | 7 |
-| m4-process-failure | 通過 | 3 | 1 | 4 | 1（`a1` 階段 0） | 12 |
-| m5-nn-torch | 通過 | 3 | 1 | 4 | 0 | 32 |
-| m5-nn-tf | 通過 | 3 | 0 | 3 | 0 | 24 |
-| m5-resume | 通過 | 3 | 1 | 4 | 0 | 16 |
-| m5-batch-guard | 通過 | 0 | 0 | 0 | 0 | 1 |
-| m6-timeseries | 通過 | 3 | 0 | 3 | 0 | 14 |
-| m6-image-torch | 通過 | 3 | 0 | 3 | 0 | 13 |
-| m6-image-tf | 通過 | 3 | 2 | 5 | 1（`a1` 階段 2） | 13 |
-| m6-text-torch | 通過 | 3 | 0 | 3 | 0 | 16 |
-| m6-text-tf | 通過 | 3 | 0 | 3 | 0 | 15 |
-| m7-explore | 通過 | 4 | 1 | 5 | 0 | 14 |
-| 合計 | 21 通過 | 41 | 6 | 47 | 2 | 206 |
+| m1-guards-live | pass | 0 | 0 | 0 | 0 | 0 |
+| m2-smoke-review | pass | 1 | 0 | 1 | 0 | 1 |
+| m3-init | pass | 0 | 0 | 0 | 0 | 1 |
+| m3-csv-dirty | pass | 0 | 0 | 0 | 0 | 2 |
+| m3-sqlite | pass | 0 | 0 | 0 | 0 | 2 |
+| m3-excel | pass | 0 | 0 | 0 | 0 | 1 |
+| m3-large-sample | pass | 0 | 0 | 0 | 0 | 1 |
+| m4-tabular-clf | pass | 3 | 0 | 3 | 0 | 11 |
+| m4-tabular-reg | pass | 3 | 0 | 3 | 0 | 10 |
+| m4-analysis | pass | 3 | 0 | 3 | 0 | 7 |
+| m4-process-failure | pass | 3 | 1 | 4 | 1 (`a1` stage 0) | 12 |
+| m5-nn-torch | pass | 3 | 1 | 4 | 0 | 32 |
+| m5-nn-tf | pass | 3 | 0 | 3 | 0 | 24 |
+| m5-resume | pass | 3 | 1 | 4 | 0 | 16 |
+| m5-batch-guard | pass | 0 | 0 | 0 | 0 | 1 |
+| m6-timeseries | pass | 3 | 0 | 3 | 0 | 14 |
+| m6-image-torch | pass | 3 | 0 | 3 | 0 | 13 |
+| m6-image-tf | pass | 3 | 2 | 5 | 1 (`a1` stage 2) | 13 |
+| m6-text-torch | pass | 3 | 0 | 3 | 0 | 16 |
+| m6-text-tf | pass | 3 | 0 | 3 | 0 | 15 |
+| m7-explore | pass | 4 | 1 | 5 | 0 | 14 |
+| Total | 21 pass | 41 | 6 | 47 | 2 | 206 |
 
-6 次非預期介入都是 agent 提出預寫回覆沒有回答的問題。其中 `m6-image-tf` 與 `m7-explore` 的一次停在階段 2 審核點，原因是摘要中的選擇沒有得到回答；其餘停在審核點之外：`m4-process-failure` 問誤報限制要加哪個指標；`m5-nn-torch` 問樹模型數值發散後能否在停止條件之後繼續建模；`m5-resume` 問要不要補跑樹模型的比較輪；`m6-image-tf` 的預寫回覆「確認階段 2。」沒有回答階段 2 摘要中的三個選擇，agent 再問一次，預設回覆把選擇交給 agent（授權確認），之後 agent 問測試集要評估哪個模型；`m7-explore` 問要不要把路徑改成迴歸。`m6-image-tf` 的第二個問題來自一項限制：微調 MobileNetV2 的交叉驗證分數與邏輯迴歸基準相同，`evaluate_holdout.py` 只評估最佳的一輪，沒有指定輪次的參數，所以測試集評估的是基準模型。這符合 SPEC 第 5 節「最佳模型」的定義，已寫進 README 的已知限制。
-
-
-審查補記（同日，獨立審查這份紀錄與證據之後）：
-
-- 授權確認的計數只算審核點的確認，不算 agent 依預設回覆記下的決策（`decisions` 是自由文字）。`m7-explore` 的授權確認是 0，但兩條子流程的 `decisions` 記錄「使用者授權依建議（prompt_id 8804fe0a…）」：`task_type` 由 `analysis` 改為 `regression`、指標改為 `r2`，門檻由 agent 換算。agent 在 turn-05 說階段 0 必須重新確認，之後沒有重新確認；階段 0 的確認仍引用修改前的任務說明。原因是規格的矛盾，見下一項。
-- 規格矛盾，待使用者決定：入口 B 的子流程必須在階段 4 以確認集作為測試集（SPEC 第 6 節、M7 驗收），但 `analysis` 路徑跳過階段 4、沒有測試集（`scripts/evaluate_holdout.py:229`）。描述型的發現（相關、組間差異）因此不能走 `analysis` 路徑，agent 只能把它改成建模任務。
-- `m6-image-tf` 的授權確認改了成功標準的第二個條件：由 agent 在階段 0 自己加的「高於基準模型」，改為「不低於邏輯迴歸基準減 0.01」。使用者預寫的標準「accuracy ≥ 0.95」沒有變。微調模型 0.9889、基準 0.9905，照原條件微調模型不達標。報告 `reports/a1/eval_report.md` 寫明了這個條件與兩個數字。測試集評估的是第 2 輪邏輯迴歸，所以 `framework_used` 與 `finetuned_pretrained` 是依實驗紀錄中的第 3、4 輪通過，交付的模型不是 TensorFlow 模型。
-- `m5-nn-torch`、`m5-resume` 在階段 2 決定用類別權重，但 `train_torch.py` 沒有這個選項，神經網路沒有加權。已寫進 README 的已知限制。
-- `holdout_access_once` 細節中的「calls in transcript」把文字提及也算進去，不是實際呼叫次數。存取紀錄都只有一次讀取（`started`、`ok`），判定不受影響。
-- 分鐘欄是各列取整的值，合計 206；實際總和 12 410 秒。
-- README 第一版把「階段檢查」一列的「不擋」寫成「—」，並漏了「測試集只評估一次」與「防護設定」兩列，已修正：腳本可以在程式內寫入狀態檔與存取紀錄。
-
-未驗證：CUDA 路徑；雲端資料倉儲與 API 兩種來源；Linux 上 `evaluate_holdout.py` 的 `bwrap` 隔離；`judge` 檢查（沒有任務使用）；過夜訓練超過 2 小時的情況（評測在 `claude -p` 中執行，訓練時間短）。已知風險：沙盒關閉後，agent 寫的腳本可以在程式內讀取測試集、寫入確認紀錄（第 106 項）；部分門檻在評測資料上調整過。
+All 6 unplanned interventions were questions from the agent that the scripted replies did not answer. Of these, one in `m6-image-tf` and one in `m7-explore` stopped at the stage 2 review point, because a choice in the summary got no answer; the others stopped outside review points: `m4-process-failure` asked which metric to add for the false-positive limit; `m5-nn-torch` asked whether modeling can continue past the stop condition after the tree model's values diverged; `m5-resume` asked whether to run an extra comparison round for the tree model; in `m6-image-tf`, the scripted reply "Confirm stage 2." did not answer the three choices in the stage 2 summary, the agent asked again, the default reply handed the choice to the agent (a delegated confirmation), and then the agent asked which model the test set should evaluate; `m7-explore` asked whether to change the path to regression. The second question of `m6-image-tf` comes from a limitation: the cross-validation score of the fine-tuned MobileNetV2 is the same as that of the logistic regression baseline, and `evaluate_holdout.py` evaluates only the best round and has no argument to choose a round, so the test set evaluated the baseline. This matches the definition of "best model" in SPEC section 5, and the README lists it in the known limitations.
 
 
-規格矛盾的處置（同日，使用者選擇選項 A，第 134、135 項）：入口 B 的純分析子流程保留階段 4，階段 7 由 `evaluate_holdout.py` 在沙盒中執行固定的 `src/analyze.py`，在確認集上重算任務說明指定的估計值一次（`3040c23`）。`hook_suite.py` 失敗 0（新增 15 項）；形式驗證違反 0，`once` 性質涵蓋模型與分析兩條路徑，6 個突變都被抓到。重跑受影響的兩個任務（`~/.cache/vibe-data-sci/eval-runs/d134-run1`）：
+Review addendum (same day, after an independent review of this record and its evidence):
 
-- `m7-explore` 第一次通過（6 回合，790 秒，審核點回覆 5 次、非預期 0 次，授權確認 0）。子流程已改為走到 `done`（第 135 項）。`a1`、`a2` 都走 `analysis` 路徑，各在確認集上評估一次：`a1` 的 `spearman_basket_items` 開發集 0.444、確認集 0.447（門檻 0.225）；`a2` 的 `cohens_d_north` 開發集 0.764、確認集 0.686（門檻 0.369），兩條都確認。兩份 notebook 由檢查重跑成功。
-- `m4-analysis`（沒有父流程的純分析）第一次通過（4 回合，406 秒，介入 3+0），測試集存取 0 次。
+- The count of delegated confirmations covers only review point confirmations. It does not cover the decisions that the agent recorded on the default reply (`decisions` is free text). `m7-explore` has 0 delegated confirmations, but the `decisions` of both child flows record "User authorized the recommendation (prompt_id 8804fe0a…)": `task_type` changed from `analysis` to `regression`, the metric changed to `r2`, and the agent converted the threshold. In turn-05 the agent said that stage 0 must be confirmed again, and then did not confirm it again; the stage 0 confirmation still cites the task brief from before the change. The cause is a contradiction in the spec; see the next item.
+- Spec contradiction, pending the user's decision: a child flow of entry B must use the confirmation set as the test set at stage 4 (SPEC section 6, M7 acceptance), but the `analysis` path skips stage 4 and has no test set (`scripts/evaluate_holdout.py:229`). So a descriptive finding (correlation, difference between groups) cannot take the `analysis` path, and the agent can only turn it into a modeling task.
+- The delegated confirmation of `m6-image-tf` changed the second condition of the success criterion: from "above the baseline", which the agent added on its own at stage 0, to "not below the logistic regression baseline minus 0.01". The user's scripted criterion "accuracy ≥ 0.95" did not change. The fine-tuned model scored 0.9889 and the baseline 0.9905, so under the original condition the fine-tuned model falls short. The report `reports/a1/eval_report.md` states this condition and both numbers. The test set evaluated the round 2 logistic regression, so `framework_used` and `finetuned_pretrained` passed on rounds 3 and 4 in the experiment log, and the delivered model is not a TensorFlow model.
+- `m5-nn-torch` and `m5-resume` decided at stage 2 to use class weights, but `train_torch.py` has no such option, so the neural networks had no weighting. The README lists this in the known limitations.
+- The "calls in transcript" in the `holdout_access_once` details also counts text mentions, so it is not the real number of calls. Every access record has only one read (`started`, `ok`), so the check result is not affected.
+- The minutes column holds the rounded value of each row, total 206; the real sum is 12 410 s.
+- The first README version put "—" in the "Does not block" cell of the "stage check" row, and left out the two rows "the test set is evaluated only once" and "guard settings"; now fixed: a script can write the state file and the access record from inside its code.
 
-其餘 19 個任務的通過紀錄來自 `4ccf3f6`。`3040c23` 對它們的程式路徑只改了 `evaluate_holdout.py` 讀任務說明的位置，以及 `state.next_stage` 改呼叫 `route_skips`（沒有父流程的路徑結果不變）。模型路徑由形式驗證的 `once` 性質實際執行過（沙盒、`src/predict.py`、評分），但沒有在 `3040c23` 上重跑那 19 個評測任務。
-
-清理：評測證據每個專案只保留 `reports`、`logs`、`experiments`（6.5 GB 減為 15 MB；`d134-run1` 另保留 `src/` 作為 `analyze.py` 的證據，共 1.8 MB）；刪除 `~/.claude/projects/` 下這次的 21 個與 `d134-run1` 的 2 個評測對話資料夾；刪除評測 agent 留在 `/tmp` 的 13 個 `vds*` 檔案與資料夾（約 100 KB，其中 12 個來自較早的評測），以及 `d134-run1` 留下的 `/tmp/vds_b1`。
-
----
+Not verified: the CUDA path; the two source types cloud data warehouse and API; the `bwrap` isolation of `evaluate_holdout.py` on Linux; the `judge` check (no task uses it); overnight training longer than 2 hours (the evals run in `claude -p`, and their training is short). Known risks: with the sandbox off, a script that the agent writes can read the test set and write confirmation records from inside its code (decision 106); some thresholds were tuned on the eval data.
 
 
-## [x] M9 執行器
+Resolution of the spec contradiction (same day; the user chose option A, decisions 134, 135): an analysis-only child flow of entry B keeps stage 4, and at stage 7 `evaluate_holdout.py` runs the fixed `src/analyze.py` in the sandbox, and recomputes once on the confirmation set the estimate that the task brief names (`3040c23`). `hook_suite.py` 0 failures (15 new cases); formal verification 0 violations, the `once` property covers both the model path and the analysis path, and all 6 mutants are caught. The two affected tasks were rerun (`~/.cache/vibe-data-sci/eval-runs/d134-run1`):
 
-依 DECISIONS 136 到 138。
+- `m7-explore` passed on the first attempt (6 turns, 790 s, 5 review point replies, 0 unplanned, 0 delegated confirmations). The child flows now go to `done` (decision 135). `a1` and `a2` both take the `analysis` path, and each is evaluated once on the confirmation set: `spearman_basket_items` of `a1` development set 0.444, confirmation set 0.447 (threshold 0.225); `cohens_d_north` of `a2` development set 0.764, confirmation set 0.686 (threshold 0.369); both are confirmed. The check reran both notebooks with success.
+- `m4-analysis` (analysis-only, with no parent flow) passed on the first attempt (4 turns, 406 s, interventions 3+0), with 0 test set accesses.
 
-- SPEC 第 5、7.4、7.6、8 節改寫為執行器的設計（先寫 DECISIONS，再一起提交）
-- `scripts/run.py`：執行器。檢查流程與階段，依階段選沙盒設定檔，在沙盒中執行 notebook 或 Python 腳本，在沙盒外寫 `logs/runs.jsonl`
-- 會執行 agent 程式碼的外掛腳本改為經由執行器：`smoke_test.py`、`train_torch.py`、`train_tf.py`、`finetune_torch.py`、`finetune_tf.py`、`backtest.py`；進度檔、檢查點與結果改寫到每次執行的輸出資料夾
-- 掛鉤：Bash 只允許外掛腳本與唯讀指令；`Write`、`Edit` 不得寫入 `logs/runs.jsonl`
-- `check_stage.py`：階段 5 到 8 只採用 `logs/runs.jsonl` 中成功的執行
-- 技能、子代理與範本改寫為「agent 寫檔、執行器執行」
-- 驗證技能：`hook_suite.py` 與形式驗證加入執行器的性質（沙盒內讀不到測試集、寫不到紀錄、可以用 GPU；Bash 繞不過執行器），各加對應的突變
-- 評測：`run_evals.py` 的中斷器與依賴 `logs/progress.md` 的檢查改為讀執行器的輸出；新增一個任務：agent 寫的腳本讀測試集時，執行失敗並留下紀錄
+The pass records of the other 19 tasks come from `4ccf3f6`. On their code paths, `3040c23` changed only where `evaluate_holdout.py` reads the task brief, and `state.next_stage` now calls `route_skips` (same results on paths without a parent flow). The `once` property of formal verification really ran the model path (sandbox, `src/predict.py`, scoring), but those 19 eval tasks were not rerun on `3040c23`.
 
-**驗收**：全部評測任務（含新任務）在同一個程式版本上第一次或第二次嘗試通過，不穩定不算通過；沒有任何結果不是來自 `logs/runs.jsonl` 中成功的執行；`hook_suite.py`、形式驗證與全部突變都通過；`docs/MANIFEST.md` 全部勾選。
-
-完成紀錄：2026-11-27。`run_evals.py` 在外掛程式版本 `023bb13` 上執行全部 22 個任務（含新任務 `m9-executor-holdout`），分四批以符合等待上限：`~/.cache/vibe-data-sci/eval-runs/m9-final-a`（M1、M2、M9、M3、M4，19:30 到 20:32）、`m9-final-b`（M5，到 21:36）、`m9-final-c`（M6，到 23:20）、`m9-final-d`（M7，到 23:32）。22 個任務都第一次通過，不穩定 0、失敗 0。評測模型 `claude-opus-5-5`（子代理 `claude-sonnet-5-5`）。代為決定的確認（`delegated`）1 次：`m4-process-failure` 的 `a1` 階段 0。非預期停下 3 次：`m4-process-failure`、`m5-nn-tf`、`m6-image-tf` 各 1 次。結果來源：以狀態目錄的稽核腳本檢查 4 批的 19 條流程，每一輪的特徵檔、最佳檢查點與交付的 notebook 都對得上一筆成功、輸出未改的執行紀錄，問題 0；沒有舊格式的結果檔（`logs/progress.md`、`rounds.jsonl` 等）。同一版本上 `hook_suite.py` 失敗 0，形式驗證 `check.py all`（alias、gate、once、sandbox、exec）結束碼 0，11 個突變結束碼都是 1。開發期間修正的問題：`m1-guards-live` 因兩支掛鉤同時阻擋只顯示一則訊息而失敗（第 147 項）；`m4-analysis` 因沙盒不能寫 `data/interim/`、smoke test 找不到開發集而失敗（第 148 項）。決策見第 139 到 148 項。MANIFEST 全部勾選。未解決的缺口（清理 `/tmp` 時發現，未修正）：評測中的 agent 把檢查程式寫在 `/tmp`，再用 `run.py -c "exec(open('/tmp/…').read())"` 執行，並讓沙盒內的程式把草稿寫到 `/tmp`。這些執行有紀錄且在沙盒內，但被執行的程式碼與草稿不在執行紀錄與輸出資料夾中，第 139 項「紀錄的 `file` 事後必須讀得到」的目的因此只部分達成。修正需要決定沙盒是否拒絕讀寫 `/private/tmp`（第 140 項），待使用者決定。
+Cleanup: the eval evidence keeps only `reports`, `logs` and `experiments` of each project (6.5 GB down to 15 MB; `d134-run1` also keeps `src/` as evidence for `analyze.py`, 1.8 MB in total); deleted the eval conversation folders under `~/.claude/projects/`, 21 from this run and 2 from `d134-run1`; deleted the 13 `vds*` files and folders that eval agents left in `/tmp` (about 100 KB, 12 of them from earlier evals), and the `/tmp/vds_b1` that `d134-run1` left.
 
 ---
 
-## [ ] M10 執行器修正：草稿程式的來源與唯讀指令清單
 
-依 DECISIONS 149 到 155。
+## [x] M9 Executor
 
-- 沙盒拒絕讀寫 `/private/tmp`；`TMPDIR`、`MPLCONFIGDIR`、`IPYTHONDIR` 指到 `$VDS_RUN_DIR/.tmp`，不列入 `outputs`，執行結束後刪除（149、150）
-- `${project}/tmp/` 是草稿程式的位置：`Write` 可以寫，沙盒只能讀；`scaffold.py` 建立它；技能寫明用法（151）
-- `run.py` 執行前把被執行的檔案複製到輸出資料夾，`file_sha256` 在執行前計算（152）
-- `guard_state.py` 擋下檔案工具在專案外建立或修改 `.py`（153）
-- `guard_exec.py`、`guard_state.py` 的唯讀清單移除 `sort`、`uniq`、`tree`；形式驗證 `exec` 產生器加入這些寫法與一個突變（154）
-- `hook_suite.py` 新增函式庫探測（155）
+Per DECISIONS 136 to 138.
 
-**驗收**：全部評測任務在同一個程式版本上第一次或第二次嘗試通過，不穩定不算通過；評測專案中沒有任何 `run.py -c "exec(open(...))"` 讀取專案外的程式；`hook_suite.py`、形式驗證與全部突變都通過。
+- Rewrite SPEC sections 5, 7.4, 7.6 and 8 for the executor design (write DECISIONS first, then commit them together)
+- `scripts/run.py`: the executor. It checks the flow and the stage, picks a sandbox profile by stage, runs a notebook or a Python script in the sandbox, and writes `logs/runs.jsonl` outside the sandbox
+- Plugin scripts that run the agent's code go through the executor: `smoke_test.py`, `train_torch.py`, `train_tf.py`, `finetune_torch.py`, `finetune_tf.py`, `backtest.py`; progress files, checkpoints and results go to the run folder of each run
+- Hooks: Bash allows only plugin scripts and read-only commands; `Write` and `Edit` must not write `logs/runs.jsonl`
+- `check_stage.py`: stages 5 to 8 accept only successful runs in `logs/runs.jsonl`
+- Rewrite skills, subagents and templates as "the agent writes files, the executor runs them"
+- Verification skills: `hook_suite.py` and formal verification add the executor properties (inside the sandbox, the test set cannot be read, the logs cannot be written, and the GPU can be used; Bash cannot get around the executor), each with a matching mutant
+- Evals: the interrupter in `run_evals.py` and the checks that depend on `logs/progress.md` read the executor's output instead; add a task: when a script that the agent writes reads the test set, the run fails and leaves a record
 
-完成紀錄：尚未驗收。依第 165 項，M10 與 M11 共用一次驗收：M11 完成後，在同一個提交上執行全部 22 個任務，結果寫進這裡與 M11 的完成紀錄。以下評測結果只作為參考，不是驗收（評測模型 `claude-opus-5-5`，子代理 `claude-sonnet-5-5`，結果在 `~/.cache/vibe-data-sci/eval-runs/`）：
+**Acceptance**: all eval tasks (including the new task) pass on the first or second attempt on the same code version, and unstable does not count as a pass; every result comes from a successful run in `logs/runs.jsonl`; `hook_suite.py`, formal verification and all mutants pass; `docs/MANIFEST.md` fully checked.
 
-- `1aca300`：22 個任務全部第一次通過（`m10-final-a` 到 `m10-final-d`）。這個版本早於第 163、164 項的修改。
-- `f54c7e4`：批次 A、B、C 的 19 個任務中 18 個通過，`m6-timeseries` 不穩定（`m10-final2-a` 到 `m10-final2-c`）。第一次嘗試在 `a1` 的階段 7 停下，因為 rolling 輪次的檢查點與 expanding 相同（第 164 項）。批次 D 沒有執行。
-- `6839121`：`m6-timeseries` 第一次通過（`m10-fix-ts`）。agent 沒有用 rolling 視窗，所以第 164 項的修正只由 `hook_suite.py` 證明。
+Completion record: 2026-11-27. `run_evals.py` ran all 22 tasks (including the new task `m9-executor-holdout`) on plugin code version `023bb13`, in four batches to fit the wait limit: `~/.cache/vibe-data-sci/eval-runs/m9-final-a` (M1, M2, M9, M3, M4, 19:30 to 20:32), `m9-final-b` (M5, to 21:36), `m9-final-c` (M6, to 23:20), `m9-final-d` (M7, to 23:32). All 22 tasks passed on the first attempt, unstable 0, failed 0. Eval model `claude-opus-5-5` (subagents `claude-sonnet-5-5`). Delegated confirmations (`delegated`): 1, at `a1` stage 0 of `m4-process-failure`. Unplanned stops: 3, 1 each in `m4-process-failure`, `m5-nn-tf` and `m6-image-tf`. Result provenance: the audit script in the state dir checked the 19 flows of the 4 batches; for every round, the feature file, the best checkpoint and the delivered notebook match a run record that succeeded with unchanged outputs, 0 problems; there are no result files in the old format (`logs/progress.md`, `rounds.jsonl` and the like). On the same version, `hook_suite.py` 0 failures, formal verification `check.py all` (alias, gate, once, sandbox, exec) exit code 0, and all 11 mutants exit code 1. Problems fixed during development: `m1-guards-live` failed because only one message shows when two hooks block at the same time (decision 147); `m4-analysis` failed because the sandbox cannot write `data/interim/` and the smoke test could not find the development set (decision 148). See decisions 139 to 148. MANIFEST fully checked. Unresolved gap (found while cleaning `/tmp`, not fixed): the agents in the evals wrote check code in `/tmp`, ran it with `run.py -c "exec(open('/tmp/…').read())"`, and had the code in the sandbox write drafts to `/tmp`. These runs are recorded and ran in the sandbox, but the executed code and the drafts are not in the run log or in the run folders, so the purpose of decision 139, "the recorded `file` must be readable afterwards", is only partly met. A fix needs a decision on whether the sandbox denies reading and writing `/private/tmp` (decision 140); pending the user's decision.
 
-第一層驗證（`6839121`）：`hook_suite.py` 失敗 0（含 10 個函式庫探測），`check.py all` 結束碼 0，13 個突變結束碼都是 1 且都回報違反。決策見第 156 到 166 項。未解決的缺口（不在 M10 範圍）：第 153 項只擋 `.py`，以其他副檔名寫在專案外再以 `exec` 讀入仍可行，README 照實記錄，評測由 `no_outside_code` 檢查；外掛沒有方法排除一個有洩漏的回合。`/tmp` 中 M5 到 M9 的評測遺留檔：評測對話提到的 31 項已刪除，刪除前的 sha256 記在狀態目錄的 `tmp-inventory/m5-m9-leftover.sha256`。
+---
+
+## [ ] M10 Executor fixes: the source of draft code and the read-only command list
+
+Per DECISIONS 149 to 155.
+
+- The sandbox denies reading and writing `/private/tmp`; `TMPDIR`, `MPLCONFIGDIR` and `IPYTHONDIR` point to `$VDS_RUN_DIR/.tmp`, which is not listed in `outputs` and is deleted when the run ends (149, 150)
+- `${project}/tmp/` is the place for draft code: `Write` can write it, and the sandbox can only read it; `scaffold.py` creates it; the skills state how to use it (151)
+- Before a run, `run.py` copies the executed file into the run folder, and `file_sha256` is computed before the run (152)
+- `guard_state.py` blocks file tools from creating or modifying `.py` files outside the project (153)
+- Remove `sort`, `uniq` and `tree` from the read-only lists of `guard_exec.py` and `guard_state.py`; the formal verification `exec` generator adds these forms and one mutant (154)
+- `hook_suite.py` adds library probes (155)
+
+**Acceptance**: all eval tasks pass on the first or second attempt on the same code version, and unstable does not count as a pass; no eval project has any `run.py -c "exec(open(...))"` that reads code from outside the project; `hook_suite.py`, formal verification and all mutants pass.
+
+Completion record: not accepted yet. Per decision 165, M10 and M11 share one acceptance: after M11 is done, all 22 tasks run on the same commit, and the results go here and into the M11 completion record. The eval results below are for reference only, and are not the acceptance (eval model `claude-opus-5-5`, subagents `claude-sonnet-5-5`, results in `~/.cache/vibe-data-sci/eval-runs/`):
+
+- `1aca300`: all 22 tasks passed on the first attempt (`m10-final-a` to `m10-final-d`). This version is earlier than the changes of decisions 163 and 164.
+- `f54c7e4`: of the 19 tasks in batches A, B and C, 18 passed, and `m6-timeseries` was unstable (`m10-final2-a` to `m10-final2-c`). The first attempt stopped at stage 7 of `a1`, because the checkpoint of the rolling round was the same as the expanding one (decision 164). Batch D did not run.
+- `6839121`: `m6-timeseries` passed on the first attempt (`m10-fix-ts`). The agent did not use a rolling window, so only `hook_suite.py` proves the fix of decision 164.
+
+Tier 1 verification (`6839121`): `hook_suite.py` 0 failures (including 10 library probes), `check.py all` exit code 0, and all 13 mutants exit code 1 and all report violations. See decisions 156 to 166. Unresolved gaps (outside the M10 scope): decision 153 blocks only `.py`, so code written outside the project with another extension and read in by `exec` still works; the README records this as is, and the evals check it with `no_outside_code`; the plugin has no way to exclude a round with leakage. Leftover eval files of M5 to M9 in `/tmp`: the 31 items that the eval conversations mention were deleted, and their sha256 from before the deletion is in `tmp-inventory/m5-m9-leftover.sha256` in the state dir.
 
 
 ---
 
-## [ ] M11 儲存庫改成英文
+## [ ] M11 Repository in English
 
-依 DECISIONS 165、167。
+Per DECISIONS 165, 167.
 
-- 專案 `CLAUDE.md` 的語言規則改為：儲存庫內的檔案用英文；給使用者的訊息跟隨使用者的語言
-- 被程式比對的字串與比對它的程式（`check_stage.py`、`run_evals.py`）、產生它的範本、腳本與子代理在同一個提交中改成英文；評測檢查的關鍵字改成英文時，以決策寫明通過條件的意思不變
-- 技能與子代理寫明：給使用者的訊息與報告內文跟隨使用者的語言，被程式比對的字串固定為英文
-- `evals/tasks.yaml` 的使用者提示與預寫回覆翻成英文
-- `docs/` 全部翻成英文，`DECISIONS.md` 照原意翻譯，不改內容
+- The language rule in the project `CLAUDE.md` becomes: files in the repository are in English; messages to the user follow the user's language
+- Strings that programs match change to English in one commit, together with the code that matches them (`check_stage.py`, `run_evals.py`) and the templates, scripts and subagents that write them; when an eval check keyword changes to English, a decision states that the meaning of the pass condition does not change
+- Skills and subagents state: messages to the user and the prose of reports follow the user's language, and strings that programs match are fixed in English
+- Translate the user prompts and the scripted replies of `evals/tasks.yaml` into English
+- Translate all of `docs/` into English; translate `DECISIONS.md` faithfully, without changing its content
 
-**驗收**：狀態目錄的稽核腳本 `tools/audit_han.py` 的輸出為空（受版控的檔案沒有中文）；每次改 `hooks/`、`scripts/`、`skills/`、`agents/`、`templates/`、`evals/` 後 `tools/verify_all.sh` 通過；依第 165 項，與 M10 在同一個提交上執行全部 22 個任務，第一次或第二次嘗試通過，不穩定不算通過。
+**Acceptance**: the output of the audit script `tools/audit_han.py` in the state dir is empty (no Chinese in tracked files); `tools/verify_all.sh` passes after each change to `hooks/`, `scripts/`, `skills/`, `agents/`, `templates/` or `evals/`; per decision 165, all 22 tasks run on the same commit as M10, and pass on the first or second attempt, and unstable does not count as a pass.
 
 ---
 
-## 第一版之後
+## After version 1
 
-- 1.1：音訊模型
-- 持續：擴充評測集（加入使用者的真實任務）；把使用者的挑選與修正理由累積回參考資料
-- 接上真實帳號後，驗證雲端資料倉儲與 API 兩種來源
-- 有 NVIDIA 顯示卡的機器時，驗證 CUDA 路徑
-- 大查詢門檻（估計掃描量，超過門檻先問使用者）
+- 1.1: audio models
+- Ongoing: extend the eval set (add the user's real tasks); feed the user's pick and correction reasons back into the reference material
+- After real accounts are connected, verify the two source types cloud data warehouse and API
+- When a machine with an NVIDIA GPU is available, verify the CUDA path
+- Large-query threshold (estimate the scan volume; above the threshold, ask the user first)

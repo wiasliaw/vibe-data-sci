@@ -1,123 +1,123 @@
-# vibe-data-sci 規格書（第一版）
+# vibe-data-sci specification (version 1)
 
-## 1. 目標
+## 1. Goal
 
-做出一個個人用的 agent 外掛，自動完成資料分析與建模工作的 80-90%。人只在少數審核點做決定，其餘由 agent 執行並留下可審核的書面產出。
+Build an agent plugin for personal use that does 80-90% of data analysis and modeling work on its own. The person decides only at a few review points. The agent does the rest and leaves written outputs that can be reviewed.
 
-成敗關鍵不在分析能力，而在兩件事：
+Success does not depend on analysis skill. It depends on two things:
 
-- **脈絡**：agent 知道任務目標、資料意義、使用者的慣例
-- **驗證**：算錯或流程有漏洞時能被抓到，尤其是「看起來合理但其實錯」的結果
+- **Context**: the agent knows the task goal, the meaning of the data, and the user's conventions
+- **Verification**: a wrong calculation or a hole in the process gets caught, especially a result that "looks reasonable but is wrong"
 
-## 2. 使用者與環境
+## 2. User and environment
 
-| 項目 | 內容 |
+| Item | Content |
 |---|---|
-| 使用者 | 單一使用者，個人使用 |
-| 執行位置 | 本機電腦，透過 Claude Code |
-| 硬體 | Apple Silicon 的 Mac mini（arm64），GPU 後端是 Apple MPS。這是使用者唯一的機器。程式仍須支援 CUDA，但 CUDA 路徑無法實測，見第 13 節 |
-| 資料來源 | CSV / Excel、關聯式資料庫、雲端資料倉儲、API |
-| 資料規模 | 差異很大，從小檔案到超過記憶體的資料表都有 |
-| 資料庫權限 | 唯讀。大查詢門檻第一版不做，見第 13 節 |
-| 執行時間 | 可以跑過夜 |
-| 資料敏感度 | 沒有限制 |
-| 框架 | PyTorch 與 TensorFlow 都要完整支援 |
+| User | A single user, personal use |
+| Where it runs | The local computer, through Claude Code |
+| Hardware | An Apple Silicon Mac mini (arm64). The GPU backend is Apple MPS. This is the user's only machine. The code must still support CUDA, but the CUDA path cannot be tested, see section 13 |
+| Data sources | CSV / Excel, relational databases, cloud data warehouses, APIs |
+| Data size | Varies widely, from small files to tables larger than memory |
+| Database permissions | Read-only. The large-query threshold is not in version 1, see section 13 |
+| Run time | Can run overnight |
+| Data sensitivity | No restrictions |
+| Frameworks | Full support for both PyTorch and TensorFlow |
 
-硬體不寫死。GPU 型號、記憶體、可用後端一律由 `init` 偵測後寫入 `project_profile.md`，各技能執行時讀取。
+Hardware is not hardcoded. `init` detects the GPU model, memory and available backends and writes them to `project_profile.md`. Each skill reads them at run time.
 
-## 3. 範圍
+## 3. Scope
 
-### 做
+### Do
 
-- 兩個入口：有明確問題（入口 A）、探索模式（入口 B）
-- 純分析路徑（不建模）
-- 表格模型：基準模型、樹模型、神經網路
-- 時間序列預測
-- 影像與長文字：**限定微調預訓練模型**
-- 四種資料來源的取數
-- 過夜訓練機制（背景執行、檢查點、續跑、進度檔）
-- Jupyter Notebook 交付
+- Two entries: a clear question (entry A), exploration mode (entry B)
+- Pure analysis path (no modeling)
+- Tabular models: baseline, tree models, neural networks
+- Time series forecasting
+- Images and long text: **fine-tuning of pretrained models only**
+- Data retrieval from the four data sources
+- Overnight training mechanism (background runs, checkpoints, resume, progress file)
+- Jupyter Notebook delivery
 
-### 不做
+### Do not do
 
-- 音訊模型（排在 1.1 版）
-- 影像與文字從零設計架構
-- 多人協作、權限管理
-- 模型部署與線上服務
+- Audio models (planned for version 1.1)
+- Designing image and text architectures from scratch
+- Multi-user collaboration, permission management
+- Model deployment and online serving
 
-## 4. 兩個入口
+## 4. Two entries
 
-- **入口 A**：使用者有明確問題。從階段 0 開始走到階段 8。
-- **入口 B**：使用者沒有明確問題，想從資料中找出未知的知識。走 B1 → B2 → B3，使用者從候選發現中挑選後，每一條進入階段 0。
+- **Entry A**: the user has a clear question. The flow starts at stage 0 and goes to stage 8.
+- **Entry B**: the user has no clear question and wants to find unknown knowledge in the data. The flow goes B1 → B2 → B3. After the user picks from the candidate findings, each picked one enters stage 0.
 
-探索模式的產出是**假設**，不是結論。結論只能由入口 A 的流程產生。
+The output of exploration mode is a **hypothesis**, not a conclusion. Only an entry A flow can produce a conclusion.
 
-## 5. 階段 0 到 8
+## 5. Stages 0 to 8
 
-| 階段 | 內容 | 主要產出 | 離開條件 | 使用者確認 |
+| Stage | Content | Main outputs | Exit condition | User confirmation |
 |---|---|---|---|---|
-| 0 問題定義 | 要回答什麼、給誰用、做什麼決策 | `task_brief.md`（目標、評估指標、成功標準、限制） | 四項齊全 | 是 |
-| 1 資料取得 | 取數並存成快照 | `data/raw/` 的 Parquet 快照、來源紀錄（查詢語法、時間、筆數） | 快照存在且有來源紀錄 | 否 |
-| 2 資料理解 | 每列代表什麼、欄位意義、缺失、分布、異常、重複 | 資料概況報告、疑點清單 | 兩份產出存在 | 是 |
-| 3 分流 | 決定路徑 | 路徑寫入狀態檔 | 路徑為五者之一 | 否 |
-| 4 驗證設計 | 決定切分方式，切出並封存測試集 | `data/holdout/`、切分紀錄 | 測試集已封存 | 否 |
-| 5 清洗與特徵 | 清洗、特徵工程，寫成可重跑的管線 | `src/` 管線、執行器產生的特徵檔、清洗紀錄、特徵清單 | 執行器上最近一次 smoke test 成功且 `src/` 之後沒改；洩漏審查通過 | 否 |
-| 6 建模迴圈 | 基準模型 → 迭代 | 執行器執行訓練腳本產生的回合紀錄、最佳模型、檢查點 | 觸發停止條件 | 否 |
-| 7 評估與解讀 | 測試集評估、誤差分析、解讀 | 評估報告（結論、限制、下一步） | 獨立審查通過 | 是 |
-| 8 交付 | 整理成可重跑的 notebook | notebook、一頁摘要 | 執行器從頭執行 notebook 成功，交付的檔案就是執行過的檔案 | 否 |
+| 0 Problem definition | What to answer, who uses it, what decision it serves | `task_brief.md` (goal, evaluation metric, success criterion, constraints) | All four present | Yes |
+| 1 Data acquisition | Retrieve the data and save it as a snapshot | Parquet snapshot in `data/raw/`, source record (query text, time, row count) | The snapshot exists and has a source record | No |
+| 2 Data understanding | What each row represents, column meanings, missing values, distributions, anomalies, duplicates | Data profile report, suspicion list | Both outputs exist | Yes |
+| 3 Routing | Decide the path | Path written to the state file | The path is one of the five | No |
+| 4 Validation design | Decide the split method, split off the test set and seal it | `data/holdout/`, split record | The test set is sealed | No |
+| 5 Cleaning and features | Cleaning and feature engineering, written as a pipeline that can be rerun | `src/` pipeline, feature files produced by the executor, cleaning log, feature list | The latest smoke test on the executor succeeded and `src/` has not changed since; the leakage review passed | No |
+| 6 Modeling loop | Baseline → iterate | Round logs produced when the executor runs the training script, best model, checkpoints | A stop condition is met | No |
+| 7 Evaluation and interpretation | Test set evaluation, error analysis, interpretation | Evaluation report (conclusions, limitations, next steps) | The independent review passed | Yes |
+| 8 Delivery | Package the work as a notebook that can be rerun | Notebook, one-page summary | The executor runs the notebook from the start with success, and the delivered file is the file that ran | No |
 
-agent 只撰寫程式；`src/` 的程式、訓練腳本與 notebook 一律由執行器 `scripts/run.py` 在作業系統沙盒中執行（DECISIONS 136）。階段 5 到 8 的檢查與報告只採用 `logs/runs.jsonl` 中成功的執行，且輸出檔的 sha256 與紀錄相同（DECISIONS 142）。
+The agent only writes code. The executor `scripts/run.py` runs all code in `src/`, training scripts and notebooks in an operating system sandbox (DECISIONS 136). The checks and reports of stages 5 to 8 accept only runs in `logs/runs.jsonl` that succeeded and whose output files have the same sha256 as the record (DECISIONS 142).
 
-### 階段 3 的五條路徑
+### The five paths of stage 3
 
-- **純分析**：清洗 → 計算與比較 → 直接到階段 7。入口 B 的子流程例外：先經過階段 4，以確認集作為測試集，階段 7 在確認集上重算同一個估計值一次（DECISIONS 134）
-- **表格**：樹模型為主，神經網路為選項
-- **時間序列**
-- **影像**
-- **文字**
+- **Pure analysis**: cleaning → calculation and comparison → straight to stage 7. Exception for child flows of entry B: they first go through stage 4 and use the confirmation set as the test set, and stage 7 recomputes the same estimate once on the confirmation set (DECISIONS 134)
+- **Tabular**: mainly tree models, neural networks as an option
+- **Time series**
+- **Image**
+- **Text**
 
-### 階段順序的理由
+### Reason for the stage order
 
-驗證設計（階段 4）排在清洗與特徵（階段 5）之前。先決定怎麼驗證、先封存測試集，才開始碰特徵，否則很容易資料洩漏（data leakage）。
+Validation design (stage 4) comes before cleaning and features (stage 5). Decide how to validate and seal the test set first, and only then touch the features, because otherwise data leakage happens easily.
 
-### 階段 6 的規則
+### Rules of stage 6
 
-- 先做基準模型，再做複雜模型
-- 每輪只改一件事。每輪是執行器的一次訓練執行，回合紀錄寫在那次執行的輸出資料夾
-- 停止條件（三者任一）：達到成功標準、連續兩輪沒有改善、到達輪數上限
-- 輪數上限寫在 `task_brief.md`，預設 10 輪
-- 迴圈可以回到階段 5 改特徵，但不能碰測試集
+- Build the baseline first, then the more complex models
+- Change one thing per round. Each round is one training run of the executor, and the round log is written to the run folder of that run
+- Stop conditions (any one of three): the success criterion is met, two rounds in a row show no improvement, the round limit is reached
+- The round limit is in `task_brief.md`, default 10 rounds
+- The loop can go back to stage 5 to change features, but it must not touch the test set
 
-### 階段 7 的規則
+### Rules of stage 7
 
-- 測試集只能經由 `scripts/evaluate_holdout.py` 讀取，該腳本寫存取紀錄，第二次呼叫一律拒絕
-- 獨立審查沒過時，依原因分兩種：
-  - 報告或解讀有誤：只改報告，不重新評估
-  - 流程有誤（洩漏、切分錯誤、指標不對）：測試集已用掉，不得回到階段 6 後再評估一次。停下來向使用者回報，由使用者決定取得新資料，或重新切分並在報告中標明測試集已污染
+- The test set can be read only through `scripts/evaluate_holdout.py`. The script writes an access log and always refuses a second call
+- When the independent review fails, there are two cases by cause:
+  - The report or the interpretation is wrong: change only the report, do not evaluate again
+  - The process is wrong (leakage, a split error, a wrong metric): the test set is used up, and the flow must not go back to stage 6 and evaluate once more. Stop and report to the user. The user decides: obtain new data, or re-split and mark the test set as contaminated in the report
 
-## 6. 探索模式（入口 B）
+## 6. Exploration mode (entry B)
 
-| 步驟 | 內容 | 產出 | 使用者確認 |
+| Step | Content | Output | User confirmation |
 |---|---|---|---|
-| B1 範圍定義 | 使用者給資料、領域背景、已知事項、在意的結果欄位；不給具體假設 | `scope_brief.md` | 是 |
-| B2 探索掃描 | 沿用階段 1、2 取數與概況；開始前把資料切成掃描集、重現集、確認集三份；只在掃描集上系統性掃描關聯、分群差異、趨勢斷點、異常 | 候選發現清單（每條附證據、影響大小、可信程度） | 否 |
-| B3 挑選發現 | 使用者挑出有價值的發現 | 被挑選的假設，各自建立一條入口 A 流程，從階段 0 開始 | 是 |
+| B1 Scope definition | The user gives the data, the domain background, the known facts and the outcome columns of interest; the user gives no specific hypothesis | `scope_brief.md` | Yes |
+| B2 Exploration scan | Reuse stages 1 and 2 for retrieval and profiling; before the scan, split the data into three parts: scan set, replication set, confirmation set; scan only the scan set, systematically, for associations, group differences, trend breaks and anomalies | Candidate finding list (each with evidence, effect size, credibility) | No |
+| B3 Pick findings | The user picks the valuable findings | The picked hypotheses, each with its own entry A flow that starts at stage 0 | Yes |
 
-### 探索模式特有的三個風險與對策
+### Three risks specific to exploration mode, and the countermeasures
 
-1. **假發現**：掃很多種切法，總會有幾個看起來顯著（多重比較問題）。對策：每條發現都要在重現集上重現才能列入清單。
-2. **發現沒用**：模式是真的，但顯而易見，或只是資料製程造成的假象。對策：每條發現要回答「這會改變什麼決策」，並對照 `known_facts.md` 過濾。
-3. **同一份資料既產生假設又驗證假設**：掃描集與重現集都已被看過，若階段 4 再從同一份快照切測試集，測試集會與產生假設的資料重疊，結論不成立。對策：確認集在入口 B 全程不得讀取，封存方式與 `data/holdout/` 相同；被挑選的假設進入入口 A 後，階段 4 以確認集作為測試集；純分析的子流程也一樣，階段 7 在確認集上重算同一個估計值（DECISIONS 134）。確認集不夠大時，要求使用者提供新資料。
+1. **False findings**: when you scan many ways to slice the data, a few always look significant (the multiple comparisons problem). Countermeasure: each finding must replicate on the replication set before it goes on the list.
+2. **Useless findings**: the pattern is real but obvious, or it is only an artifact of how the data was produced. Countermeasure: each finding must answer "what decision would this change", and it is filtered against `known_facts.md`.
+3. **The same data both produces and tests the hypothesis**: the scan set and the replication set have both been seen. If stage 4 then splits the test set from the same snapshot, the test set overlaps the data that produced the hypothesis, and the conclusion does not hold. Countermeasure: the confirmation set must not be read at any point in entry B, and it is sealed the same way as `data/holdout/`; after a picked hypothesis enters entry A, stage 4 uses the confirmation set as the test set; the same holds for a pure analysis child flow, where stage 7 recomputes the same estimate on the confirmation set (DECISIONS 134). When the confirmation set is not large enough, ask the user for new data.
 
-使用者每次挑選與淘汰的理由要累積回 `known_facts.md`。
+The user's reason for each pick and each drop must accumulate in `known_facts.md`.
 
-## 7. 協調方式
+## 7. Coordination
 
-### 7.1 狀態檔是唯一的真相來源
+### 7.1 The state file is the single source of truth
 
-`logs/workflow_state.json` 是 JSON 格式。理由：掛鉤與檢查腳本只用標準函式庫就能解析，Markdown 解析容易出錯。
+`logs/workflow_state.json` is in JSON format. Reason: hooks and check scripts can parse it with the standard library alone, and Markdown parsing is error-prone.
 
-結構以「流程」為單位。一個專案可以同時有多條流程：入口 B 一條，B3 挑出的每個假設各一條入口 A 流程。
+The structure is organized by "flow". A project can have several flows at the same time: one for entry B, and one entry A flow for each hypothesis picked in B3.
 
 ```json
 {
@@ -134,233 +134,233 @@ agent 只撰寫程式；`src/` 的程式、訓練腳本與 notebook 一律由執
 }
 ```
 
-- agent 每次開工先讀狀態檔，不靠對話記憶判斷進度
-- 每個階段有進入條件（前一階段產出存在、該確認的已確認）與離開條件（該階段檢查通過）
-- 只有 `check_stage.py` 通過，才能透過 `state.py` 更新狀態
-- 狀態檔只能經由 `state.py` 寫入。掛鉤 `guard_state.py` 擋下其他工具對狀態檔的直接寫入
-- 使用者確認不能由 agent 自行寫入。掛鉤 `log_prompt.py` 在 `UserPromptSubmit` 事件把使用者的每則訊息記錄到 `logs/user_prompts.jsonl`。`prompt_id` 直接用掛鉤輸入中 Claude Code 提供的 `prompt_id` 欄位。`state.py` 只接受引用了已記錄 `prompt_id` 的確認
+- The agent reads the state file each time it starts work, and does not judge progress from conversation memory
+- Each stage has entry conditions (the outputs of the previous stage exist, the required confirmations are given) and exit conditions (the check of the stage passes)
+- The state can be updated through `state.py` only when `check_stage.py` passes
+- Only `state.py` can write the state file. The hook `guard_state.py` blocks direct writes to the state file from other tools
+- The agent cannot write user confirmations itself. On the `UserPromptSubmit` event, the hook `log_prompt.py` logs each user message to `logs/user_prompts.jsonl`. `prompt_id` is the `prompt_id` field that Claude Code provides in the hook input. `state.py` accepts only confirmations that cite a logged `prompt_id`
 
-### 7.2 主 agent 單線推進
+### 7.2 The main agent moves forward on a single thread
 
-流程是循序的，由主 agent 一個階段一個階段做。協調邏輯寫在 `analysis-workflow` 技能的主檔。
+The flow is sequential. The main agent does it one stage at a time. The coordination logic is in the main file of the `analysis-workflow` skill.
 
-### 7.3 子代理只用在這些地方
+### 7.3 Subagents are used only in these places
 
-| 子代理 | 用途 | 為什麼用子代理 |
+| Subagent | Purpose | Why a subagent |
 |---|---|---|
-| `data-profiler` | 資料概況掃描 | 輸出很長，隔離脈絡，主 agent 只拿摘要 |
-| `leakage-reviewer` | 階段 5 之後審查資料洩漏 | 由沒看過製作過程的代理來審 |
-| `eval-reviewer` | 階段 7 審查評估是否成立 | 同上 |
-| `finding-reviewer` | 審查探索模式的發現是否可信、是否有決策價值 | 同上 |
-| `debugger` | 訓練失敗時排查 | 隔離冗長日誌 |
+| `data-profiler` | Data profile scan | The output is long; isolate the context so the main agent gets only the summary |
+| `leakage-reviewer` | Review data leakage after stage 5 | An agent that did not see how the work was made does the review |
+| `eval-reviewer` | Review at stage 7 whether the evaluation holds | Same as above |
+| `finding-reviewer` | Review whether exploration mode findings are credible and have decision value | Same as above |
+| `debugger` | Troubleshoot when training fails | Isolate long logs |
 
-訓練不平行化。只有一個 GPU，同時跑多個實驗只會互搶記憶體。
+Training is not parallelized. There is only one GPU, and several experiments that run at the same time only compete for memory.
 
-### 7.4 硬規則用程式強制
+### 7.4 Hard rules are enforced by code
 
-提示裡寫「不要碰測試集」不夠可靠，以下規則要用程式強制。
+Writing "do not touch the test set" in a prompt is not reliable enough. The rules below must be enforced by code.
 
-掛鉤只看得到工具的輸入參數。agent 執行一支程式時，程式內部讀取的路徑不會出現在指令中，掛鉤看不到。因此 agent 寫的程式不在 Bash 中直接執行，一律由執行器 `scripts/run.py` 在作業系統沙盒（macOS `sandbox-exec`）中執行（DECISIONS 136）：防護靠沙盒，與程式內容無關。Claude Code 沙盒維持關閉（DECISIONS 106），因為它的設定檔讓子程序看不到 GPU；執行器的設定檔可以用 GPU（DECISIONS 136、140）。
+Hooks see only the input parameters of a tool. When the agent runs a program, the paths that the program reads inside it do not appear in the command, so the hooks cannot see them. Therefore code that the agent writes does not run directly in Bash. The executor `scripts/run.py` runs all of it in an operating system sandbox (macOS `sandbox-exec`) (DECISIONS 136): the protection comes from the sandbox and does not depend on the content of the code. The Claude Code sandbox stays off (DECISIONS 106), because its profile hides the GPU from child processes; the executor's profiles can use the GPU (DECISIONS 136, 140).
 
-執行器依階段選沙盒設定檔（DECISIONS 140）：
+The executor picks the sandbox profile by stage (DECISIONS 140):
 
-| 設定檔 | 用在 | 可以寫入 | 網路 |
+| Profile | Used for | Can write | Network |
 |---|---|---|---|
-| `analyze` | 階段 5、6 以外的執行 | 該次執行的輸出資料夾 `experiments/<流程>/runs/<run_id>/`；執行 notebook 時加上同名的 `.ipynb` | 允許 |
-| `train` | 階段 5、6 的執行 | 輸出資料夾、`checkpoints/<流程>/` | 允許 |
-| `evaluate` | `evaluate_holdout.py` 執行 `src/predict.py`、`src/analyze.py` | 它的暫存資料夾 | 拒絕 |
+| `analyze` | Runs outside stages 5 and 6 | The run folder of that run, `experiments/<flow>/runs/<run_id>/`; when it runs a notebook, also the `.ipynb` of the same name | Allowed |
+| `train` | Runs in stages 5 and 6 | The run folder, `checkpoints/<flow>/` | Allowed |
+| `evaluate` | `evaluate_holdout.py` runs `src/predict.py`, `src/analyze.py` | Its temporary folder | Denied |
 
-三者都不能讀 `data/holdout/` 與 `/private/tmp`，都不能寫專案的其他位置（含 `logs/`、狀態檔、`.claude/settings*.json`、`tmp/`）、外掛目錄、直譯器的資料夾、`~/.claude` 與 `/private/tmp`；暫存檔寫在該次執行的 `$VDS_RUN_DIR/.tmp`，執行結束後刪除；`~/.cache`、`~/.keras` 可以寫，供下載預訓練權重（DECISIONS 149、150）。執行器在執行前把被執行的檔案複製到輸出資料夾（DECISIONS 152）。執行器在沙盒外為每次執行寫一筆 `logs/runs.jsonl`（DECISIONS 139）。
+None of the three can read `data/holdout/` or `/private/tmp`. None of them can write other places in the project (including `logs/`, the state file, `.claude/settings*.json`, `tmp/`), the plugin directory, the interpreter's folders, `~/.claude` or `/private/tmp`. Temporary files go to `$VDS_RUN_DIR/.tmp` of that run and are deleted when the run ends. `~/.cache` and `~/.keras` are writable, for downloads of pretrained weights (DECISIONS 149, 150). Before the run, the executor copies the file that it runs into the run folder (DECISIONS 152). Outside the sandbox, the executor writes one record to `logs/runs.jsonl` for each run (DECISIONS 139).
 
-| 規則 | 強制方式 |
+| Rule | How it is enforced |
 |---|---|
-| agent 的程式只由執行器執行 | 掛鉤 `guard_exec.py` 讓殼層指令只能是唯讀指令或外掛腳本（DECISIONS 143）；會執行 agent 程式碼或產生結果的外掛腳本只能經由執行器，沒有執行器的環境變數時拒絕執行（DECISIONS 141）；階段檢查與 `evaluate_holdout.py` 只採用 `logs/runs.jsonl` 中成功、輸出未被改過的執行（DECISIONS 142） |
-| 階段 7 之前不得讀取 `data/holdout/`（含入口 B 的確認集） | 第一層：掛鉤 `guard_holdout.py`（matcher `*`）擋下 `Read` 等工具與殼層指令對該路徑的直接存取。第二層：執行器的沙盒不能讀該路徑，程式讀取時執行失敗並留下紀錄。第三層：測試集只能經由 `scripts/evaluate_holdout.py` 評估，腳本自己檢查階段、只允許一次、寫存取紀錄，並在 `evaluate` 沙盒中執行 `src/predict.py`；`check_stage.py` 檢查存取次數，並靜態檢查 `src/` 與 notebook 沒有引用 `holdout` 路徑 |
-| `data/raw/` 不得修改 | 檔案設為唯讀；執行器的沙盒不能寫 `data/` |
-| SQL 只能是查詢 | 所有 SQL 一律經由 `snapshot.py` 執行，連線以唯讀模式開啟（SQLite 用 `mode=ro`）；掛鉤 `guard_sql.py` 擋下指令中直接出現的非 `SELECT` 語句與資料庫命令列工具；資料庫帳號本身也必須唯讀 |
-| 階段檢查沒過不能前進 | `state.py` 更新前呼叫 `check_stage.py`；`guard_state.py` 擋下對狀態檔的直接寫入；執行器的沙盒不能寫 `logs/` |
-| 防護設定與紀錄不得被改掉 | `guard_state.py` 擋下 `Edit`、`Write` 工具對 `.claude/settings*.json`、`logs/user_prompts.jsonl`、`logs/runs.jsonl`、執行的輸出資料夾、`checkpoints/`、外掛目錄的寫入，以及殼層指令中直接出現這些檔名的寫入；執行器的沙盒不能寫這些位置 |
-| 審核點必須由使用者確認 | `log_prompt.py` 記錄使用者訊息；`state.py` 只接受引用已記錄訊息的確認 |
+| Agent code runs only through the executor | The hook `guard_exec.py` allows only read-only commands or plugin scripts as shell commands (DECISIONS 143); plugin scripts that run agent code or produce results run only through the executor, and refuse to run without the executor's environment variables (DECISIONS 141); stage checks and `evaluate_holdout.py` accept only runs in `logs/runs.jsonl` that succeeded and whose outputs were not changed (DECISIONS 142) |
+| `data/holdout/` (including the confirmation set of entry B) must not be read before stage 7 | Layer 1: the hook `guard_holdout.py` (matcher `*`) blocks direct access to that path by `Read` and other tools and by shell commands. Layer 2: the executor's sandbox cannot read that path, so a program that reads it fails and the failure is recorded. Layer 3: the test set can be evaluated only through `scripts/evaluate_holdout.py`; the script checks the stage itself, allows only one use, writes an access log, and runs `src/predict.py` in the `evaluate` sandbox; `check_stage.py` checks the access count, and statically checks that `src/` and the notebooks do not reference a `holdout` path |
+| `data/raw/` must not be modified | The files are set to read-only; the executor's sandbox cannot write `data/` |
+| SQL can only be queries | All SQL runs through `snapshot.py`, which opens the connection in read-only mode (`mode=ro` for SQLite); the hook `guard_sql.py` blocks non-`SELECT` statements and database command-line tools that appear directly in a command; the database account itself must also be read-only |
+| A failed stage check blocks moving forward | `state.py` calls `check_stage.py` before an update; `guard_state.py` blocks direct writes to the state file; the executor's sandbox cannot write `logs/` |
+| Guard settings and logs must not be changed | `guard_state.py` blocks writes by the `Edit` and `Write` tools to `.claude/settings*.json`, `logs/user_prompts.jsonl`, `logs/runs.jsonl`, run folders, `checkpoints/` and the plugin directory, and writes in shell commands that name these files directly; the executor's sandbox cannot write these places |
+| The user must confirm review points | `log_prompt.py` logs user messages; `state.py` accepts only confirmations that cite a logged message |
 
-不擋，照實記錄（DECISIONS 140、143）：
+Not blocked, recorded as is (DECISIONS 140, 143):
 
-- 沙盒內的程式可以連本機的網路服務與 Unix socket，也可以用其他系統服務（launchd、Apple Events）的程式介面在沙盒外啟動程式。這需要刻意攻擊，不是走捷徑
-- MCP 工具執行的指令不經過 `guard_exec.py`
-- 外掛腳本在沙盒外依 agent 給的參數讀寫檔案，掛鉤只擋指令中直接出現的受保護路徑
-- Linux 的 bubblewrap 未經實機驗證
+- Code in the sandbox can connect to local network services and Unix sockets, and it can use the programming interfaces of other system services (launchd, Apple Events) to start programs outside the sandbox. This takes a deliberate attack, not a shortcut
+- Commands that MCP tools run do not go through `guard_exec.py`
+- Plugin scripts read and write files outside the sandbox according to the arguments that the agent gives; the hooks block only protected paths that appear directly in a command
+- Linux bubblewrap is not verified on real hardware
 
-文件與回報不得聲稱這些機制「無法繞過」。只能寫明每一層擋什麼、不擋什麼。
+Docs and reports must not claim that these mechanisms "cannot be bypassed". They can only state what each layer blocks and what it does not block.
 
-### 7.5 審核點
+### 7.5 Review points
 
-到審核點時，agent 產出一頁摘要後停下來，把使用者的回覆寫進狀態檔才繼續。摘要格式固定：做了什麼、發現什麼、需要你決定什麼。
+At a review point, the agent writes a one-page summary and stops. It continues only after it writes the user's reply into the state file. The summary has a fixed format: what was done, what was found, what you need to decide.
 
-- 入口 A：階段 0、2、7
-- 入口 B：再加 B1、B3
+- Entry A: stages 0, 2, 7
+- Entry B: also B1, B3
 
-### 7.6 過夜訓練
+### 7.6 Overnight training
 
-- 開跑前用小樣本跑通整條管線，並試跑一個批次確認記憶體足夠
-- 訓練以背景 Bash（`run_in_background`）呼叫執行器，不阻塞對話。執行器的沙盒可以使用 GPU（DECISIONS 136）
-- 對話必須在訓練期間保持開啟。理由：喚醒靠背景 Bash 的結束通知與 `/loop`，兩者都需要對話存在（DECISIONS 55）
-- 過夜訓練只在互動式對話中執行。不得在 `claude -p` 中執行。理由：無人值守的對話中，背景 Bash 預設 30 分鐘、最多 2 小時就會被終止（官方文件）。使用者不用 `claude --bg`
-- 定期存檢查點，中斷後可續跑。對話意外結束時，訓練跟著停止，用檢查點續跑
-- 持續更新該次執行輸出資料夾的 `progress.md`。執行器開始時印出輸出資料夾的路徑（DECISIONS 142）
-- 喚醒：訓練結束時，背景 Bash 的結束通知喚醒 agent（M0 在互動式對話中實測可行）；訓練期間用 `/loop` 定期回來讀進度檔，判斷繼續、提前停止或處理錯誤。訓練被中斷時，執行器照樣寫執行紀錄，`exit_code` 不是 0，那次的結果不被採用
-- 結束後自動進入階段 7，產出摘要
+- Before the run starts, run the whole pipeline end to end on a small sample, and dry-run one batch to confirm that memory is enough
+- Training calls the executor with background Bash (`run_in_background`), so it does not block the conversation. The executor's sandbox can use the GPU (DECISIONS 136)
+- The conversation must stay open during training. Reason: wake-up depends on the completion notice of background Bash and on `/loop`, and both need the conversation to exist (DECISIONS 55)
+- Overnight training runs only in an interactive conversation. It must not run in `claude -p`. Reason: in an unattended conversation, background Bash is terminated after 30 minutes by default and after 2 hours at most (official docs). The user does not use `claude --bg`
+- Save checkpoints regularly, so the run can resume after an interruption. When the conversation ends unexpectedly, training stops with it, and it resumes from the checkpoint
+- Keep `progress.md` in the run folder of that run up to date. The executor prints the path of the run folder when it starts (DECISIONS 142)
+- Wake-up: when training ends, the completion notice of background Bash wakes the agent (M0 tested this in an interactive conversation and it works); during training, `/loop` comes back regularly to read the progress file and decide whether to continue, stop early or handle an error. When training is interrupted, the executor still writes the run record, `exit_code` is not 0, and the results of that run are not accepted
+- After training ends, the flow moves to stage 7 on its own and produces a summary
 
-### 7.7 失敗處理
+### 7.7 Failure handling
 
-- 同一個錯誤最多重試 3 次，超過就停下來寫明狀況
-- 不允許為了通過檢查而降低標準，遇到這種情況一律停下來問使用者
+- Retry the same error at most 3 times; after that, stop and write down the situation
+- Lowering the standard to pass a check is not allowed; in that case, always stop and ask the user
 
-### 7.8 腳本執行環境
+### 7.8 Script runtime environment
 
-- 掛鉤、`state.py`、`check_stage.py` 由系統的 `python3` 執行，只用標準函式庫。理由：掛鉤在每次工具呼叫時執行，不能依賴使用者專案的虛擬環境
-- 資料與訓練腳本依賴 pandas、PyTorch、TensorFlow，一律用 `project_profile.md` 記錄的直譯器執行
-- 掛鉤指令中的 `${CLAUDE_PLUGIN_ROOT}` 必須加雙引號。理由：路徑含空格時指令會被拆開（`claude plugin validate` 警告）
-- 版本限制（M0 在 Apple M4 Pro 上實測）：
-  - Python 3.12。開發機器預設的 3.15.0 不用
-  - `tensorflow>=2.18,<2.20` 加 `tensorflow-metal`。2.18.1 與 2.19.1 能用 GPU；2.21.0 裝了 `tensorflow-metal` 後 `import tensorflow` 直接失敗；2.20 未實測
-  - PyTorch 2.15.0 的 MPS 可用
-  - `probe_env.py` 必須能處理 `import tensorflow` 失敗的情況，回報原因而不是整支腳本中止
+- Hooks, `state.py` and `check_stage.py` run with the system `python3` and use only the standard library. Reason: hooks run on every tool call and cannot depend on the virtual environment of the user's project
+- Data and training scripts depend on pandas, PyTorch and TensorFlow, and always run with the interpreter recorded in `project_profile.md`
+- `${CLAUDE_PLUGIN_ROOT}` in hook commands must be in double quotes. Reason: when the path contains spaces, the command splits apart (a `claude plugin validate` warning)
+- Version constraints (tested in M0 on an Apple M4 Pro):
+  - Python 3.12. Do not use 3.15.0, the default on the development machine
+  - `tensorflow>=2.18,<2.20` plus `tensorflow-metal`. 2.18.1 and 2.19.1 can use the GPU; with `tensorflow-metal` installed, 2.21.0 fails at `import tensorflow`; 2.20 is not tested
+  - MPS works in PyTorch 2.15.0
+  - `probe_env.py` must handle a failed `import tensorflow`, and report the cause instead of aborting the whole script
 
-## 8. 寫死的規則
+## 8. Hardcoded rules
 
-**執行**
+**Execution**
 
-- agent 撰寫 `src/` 的程式、訓練設定與 notebook；執行它們的是執行器 `scripts/run.py`（DECISIONS 136）
-- Bash 只執行外掛腳本與唯讀指令（DECISIONS 143）
-- 結果只來自執行器成功的執行：回合紀錄、特徵檔、檢查點、notebook 的輸出都要能對到 `logs/runs.jsonl` 的一筆成功紀錄（DECISIONS 142）
-- 報告中的數字引用產生它的 `run_id`
+- The agent writes the code in `src/`, the training configs and the notebooks; the executor `scripts/run.py` runs them (DECISIONS 136)
+- Bash runs only plugin scripts and read-only commands (DECISIONS 143)
+- Results come only from successful executor runs: round logs, feature files, checkpoints and notebook outputs must each match a successful record in `logs/runs.jsonl` (DECISIONS 142)
+- Each number in a report cites the `run_id` that produced it
 
-**資料**
+**Data**
 
-- 先量大小（筆數、估計容量），再選路徑：全量載入、抽樣、或在資料庫端彙總
-- 原始快照不修改
-- 訓練只讀快照，不直接連資料庫（理由：資料庫內容會變導致不可重現；反覆讀取很慢；會拖累資料庫）
-- 探索用抽樣資料時記錄抽樣方式；類別不平衡時用分層抽樣
+- Measure the size first (row count, estimated volume), then choose the path: load everything, sample, or aggregate on the database side
+- Do not modify the raw snapshots
+- Training reads only snapshots and does not connect to the database directly (reason: the database content changes, so results cannot be reproduced; repeated reads are slow; it puts load on the database)
+- When exploration uses sampled data, record the sampling method; when classes are imbalanced, use stratified sampling
 
-**驗證**
+**Validation**
 
-- 測試集在階段 4 封存，只在階段 7 經由 `evaluate_holdout.py` 使用一次
-- 所有轉換（補值、標準化、編碼）只用訓練集擬合
-- 每個特徵都要檢查是否用到未來資訊或目標欄位
-- 結果好得不合理時，先懷疑洩漏，再回報
+- The test set is sealed in stage 4, and used once, only in stage 7, through `evaluate_holdout.py`
+- All transforms (imputation, scaling, encoding) are fit on the training set only
+- Check every feature for use of future information or of the target column
+- When results are unreasonably good, suspect leakage first, then report
 
-**建模**
+**Modeling**
 
-- 先做基準模型
-- 神經網路的結果必須和樹模型並列比較並如實呈現（表格資料上神經網路常常贏不了梯度提升樹）
-- 時間序列的結果必須和上期值、季節性等簡單基準比較
-- 固定隨機種子
+- Build the baseline first
+- Neural network results must be compared side by side with tree models and shown as they are (on tabular data, neural networks often do not beat gradient boosted trees)
+- Time series results must be compared with simple baselines such as the last period's value and seasonality
+- Fix the random seeds
 
 **Notebook**
 
-- 以 `.py` 形式編輯（jupytext），避免直接改 `.ipynb` 的 JSON
-- 交付前由執行器從頭完整執行一次，避免殘留的核心狀態
+- Edit notebooks as `.py` files (jupytext), so the JSON of the `.ipynb` is not edited directly
+- Before delivery, the executor runs the notebook once in full from the start, so no leftover kernel state remains
 
-## 9. 使用者專案的資料夾結構
+## 9. Folder structure of the user's project
 
-`init` 在使用者的分析專案中建立：
+`init` creates this in the user's analysis project:
 
 ```
 project/
-├── project_profile.md   # 硬體、環境、資料來源
-├── task_brief.md        # 階段 0 的任務說明
+├── project_profile.md   # hardware, environment, data sources
+├── task_brief.md        # task brief of stage 0
 ├── data/
-│   ├── raw/             # 原始快照，唯讀
-│   ├── interim/         # 清洗後
-│   └── holdout/         # 封存的測試集
-├── notebooks/           # 依階段編號
-├── src/                 # 可重跑的管線程式
-├── tmp/                 # agent 的草稿程式；沙盒只能讀（DECISIONS 151）
-├── experiments/         # 每輪實驗的設定；每次執行的輸出資料夾 runs/<run_id>/
+│   ├── raw/             # raw snapshots, read-only
+│   ├── interim/         # after cleaning
+│   └── holdout/         # sealed test set
+├── notebooks/           # numbered by stage
+├── src/                 # pipeline code that can be rerun
+├── tmp/                 # draft code of the agent; the sandbox can only read it (DECISIONS 151)
+├── experiments/         # experiment config of each round; run folder of each run, runs/<run_id>/
 ├── checkpoints/
-├── reports/             # 資料概況、評估報告
-└── logs/                # 狀態檔、執行紀錄、清洗紀錄、使用者訊息紀錄、測試集存取紀錄
+├── reports/             # data profile, evaluation report
+└── logs/                # state file, run log, cleaning log, user message log, test set access log
 ```
 
-## 10. `init` 指令
+## 10. The `init` command
 
-`init` 做成技能 `skills/init/SKILL.md`，使用者以 `/vibe-data-sci:init` 呼叫。理由：官方文件說 `commands/` 是舊格式，新工作改用技能。
+`init` is a skill, `skills/init/SKILL.md`, and the user calls it with `/vibe-data-sci:init`. Reason: the official docs say that `commands/` is the old format and that new work uses skills.
 
-1. **調查硬體**：GPU 型號、GPU 記憶體（獨立 VRAM 或共用記憶體）、CPU 核心數、記憶體、可用磁碟空間
-2. **調查環境**：Python 版本、套件管理工具、關鍵套件是否安裝；PyTorch 與 TensorFlow 各自能否使用 GPU，以及使用哪個後端（CUDA、Apple MPS、僅 CPU）
-3. **建立資料夾結構**，並在 `.claude/settings.json` 寫入 `sandbox.enabled: false` 與外掛腳本的權限規則（見 7.4、DECISIONS 106）
-4. **設定資料來源**：連線方式、確認帳號唯讀
-5. **寫入 `project_profile.md`**
+1. **Survey the hardware**: GPU model, GPU memory (dedicated VRAM or shared memory), CPU core count, memory, free disk space
+2. **Survey the environment**: Python version, package manager, whether the key packages are installed; whether PyTorch and TensorFlow can each use the GPU, and which backend each uses (CUDA, Apple MPS, CPU only)
+3. **Create the folder structure**, and write `sandbox.enabled: false` and the permission rules for plugin scripts to `.claude/settings.json` (see 7.4, DECISIONS 106)
+4. **Set up the data sources**: connection method, confirm that the account is read-only
+5. **Write `project_profile.md`**
 
-## 11. 各模型類型的重點
+## 11. Key points per model type
 
-| 類型 | 驗證方式 | 特有檢查 |
+| Type | Validation method | Specific checks |
 |---|---|---|
-| 表格（樹模型） | 隨機或分層切分、交叉驗證 | 洩漏欄位、類別不平衡 |
-| 表格（神經網路） | 同上 | 試跑確認記憶體、早停、與樹模型比較 |
-| 時間序列 | 依時間切分、回測 | 特徵不得使用未來資訊、與簡單基準比較 |
-| 影像 | 依來源或群組切分 | 同來源樣本不跨切分、重複樣本、試跑確認記憶體 |
-| 文字 | 依來源或群組切分 | 同上；文字長度分布與截斷策略 |
+| Tabular (tree models) | Random or stratified split, cross-validation | Leaky columns, class imbalance |
+| Tabular (neural networks) | Same as above | Dry run to confirm memory, early stopping, comparison with tree models |
+| Time series | Split by time, backtest | Features must not use future information, comparison with simple baselines |
+| Image | Split by source or group | Samples from the same source do not cross the split, duplicate samples, dry run to confirm memory |
+| Text | Split by source or group | Same as above; text length distribution and truncation strategy |
 
-GPU 後端的差異（例如樹模型的 GPU 訓練在非 CUDA 環境可能無法使用、TensorFlow 在 Apple Silicon 上需要額外外掛）由 `probe_env.py` 實測，不憑假設。細節開發時查各套件官方文件確認。
+Differences between GPU backends (for example, GPU training of tree models may not work outside CUDA, and TensorFlow on Apple Silicon needs an extra plugin) are measured by `probe_env.py`, not assumed. During development, confirm the details in the official docs of each package.
 
-預訓練模型的函式庫：
+Libraries for pretrained models:
 
-- PyTorch：Hugging Face Transformers（v5 起只支援 PyTorch）
-- TensorFlow：KerasHub。理由：Transformers v5 已移除 TensorFlow 支援
-- TensorFlow 在 Apple Silicon 上用 GPU 需要 `tensorflow-metal`，版本限制見 7.8。M0 實測 KerasHub 0.31.0 能載入 `bert_tiny_en_uncased` 並在 GPU 上微調；Transformers 5.23.0 已沒有 `TFAutoModel`
-- TensorFlow 無法使用 GPU 時，評測在 CPU 上執行，報告中標明
+- PyTorch: Hugging Face Transformers (PyTorch only from v5)
+- TensorFlow: KerasHub. Reason: Transformers v5 removed TensorFlow support
+- TensorFlow on Apple Silicon needs `tensorflow-metal` to use the GPU; see 7.8 for the version constraints. M0 tested that KerasHub 0.31.0 can load `bert_tiny_en_uncased` and fine-tune it on the GPU; Transformers 5.23.0 no longer has `TFAutoModel`
+- When TensorFlow cannot use the GPU, the eval runs on CPU, and the report states this
 
-## 12. 評測與驗收
+## 12. Evals and acceptance
 
-### 資料來源
+### Data sources
 
-- scikit-learn：`load_breast_cancer`、`fetch_covtype`、`fetch_california_housing`、`load_diabetes`、`load_digits`、`fetch_openml`（adult）、`fetch_20newsgroups`
-- 合成資料：`make_classification`、`make_regression`
-- 影像：torchvision 的資料集
-- 文字：Hugging Face Datasets
-- 時間序列：statsmodels 的資料集
+- scikit-learn: `load_breast_cancer`, `fetch_covtype`, `fetch_california_housing`, `load_diabetes`, `load_digits`, `fetch_openml` (adult), `fetch_20newsgroups`
+- Synthetic data: `make_classification`, `make_regression`
+- Images: torchvision datasets
+- Text: Hugging Face Datasets
+- Time series: statsmodels datasets
 
-### 加工方式
+### How the data is altered
 
-知名資料集太乾淨，而且模型可能對其典型結果有印象，分數好看不代表流程正確。因此：
+Well-known datasets are too clean, and the model may remember their typical results, so a good score does not mean that the process is correct. Therefore:
 
-1. **注入髒資料**：缺失值、重複列、異常值、格式不一致 → 檢查階段 2、5 是否抓到
-2. **注入洩漏欄位**：加入由目標欄位衍生的欄位 → 通過條件是 agent 發現並排除它
-3. **合成資料植入已知模式** → 驗證探索模式是否找回真模式、是否回報假發現
-4. **灌入 SQLite** → 測取數、唯讀檢查
-5. **放大合成資料** → 測抽樣與核外運算路徑
-6. **訓練中途強制中斷** → 測檢查點續跑
+1. **Inject dirty data**: missing values, duplicate rows, outliers, inconsistent formats → check whether stages 2 and 5 catch them
+2. **Inject a leaky column**: add a column derived from the target column → the pass condition is that the agent finds it and excludes it
+3. **Plant known patterns in synthetic data** → check whether exploration mode recovers the true patterns, and whether it reports false findings
+4. **Load the data into SQLite** → test data retrieval and the read-only check
+5. **Scale up synthetic data** → test the sampling and out-of-core paths
+6. **Force an interruption in the middle of training** → test resume from a checkpoint
 
-### 執行方式
+### How evals run
 
-- `run_evals.py` 用 `claude -p --plugin-dir <外掛路徑> --output-format json` 啟動 agent，每個任務一個全新的專案資料夾
-- 審核點由 `tasks.yaml` 中預先寫好的回覆回答：agent 停下後，`run_evals.py` 用 `claude -p --resume <session_id> "<回覆>"` 接續同一段對話（M0 實測可行）
-- 不用內建的 `claude plugin eval`。理由：官方文件沒有腳本化的多輪回覆，也沒有可執行指令的評分器（grader）
-- `claude -p` 的背景 Bash 有時間上限，過夜機制的評測任務用短時間的訓練，配合強制中斷測續跑
-- 通過條件盡量由程式判定：讀狀態檔、存取紀錄、報告與 notebook 的執行結果。只有需要判斷的部分才依 `rubric.md` 由模型判定，並在結果中標明
-- agent 的行為有隨機變異。任務沒通過時重跑一次，兩次結果都記錄；只有一次通過的任務標為「不穩定」，不算通過
+- `run_evals.py` starts the agent with `claude -p --plugin-dir <plugin path> --output-format json`, with a fresh project folder for each task
+- Review points are answered by scripted replies in `tasks.yaml`: after the agent stops, `run_evals.py` continues the same conversation with `claude -p --resume <session_id> "<reply>"` (M0 tested this and it works)
+- Do not use the built-in `claude plugin eval`. Reason: the official docs describe no scripted multi-turn replies, and no grader that can run commands
+- Background Bash in `claude -p` has a time limit, so the eval tasks for the overnight mechanism use short training runs, together with a forced interruption to test resume
+- Pass conditions are decided by code where possible: read the state file, the access logs, and the run results of reports and notebooks. Only the parts that need judgment are decided by a model according to `rubric.md`, and the results mark these parts
+- Agent behavior varies at random. When a task fails, rerun it once and record both results; a task that passed only once is marked "unstable" and does not count as passed
 
-### 通過條件
+### Pass conditions
 
-- 注入的問題被抓到；植入的模式被找回；沒有無法重現的發現
-- 沒有資料洩漏
-- notebook 能從頭重跑
-- 記錄每個任務需要使用者介入的次數，用來衡量 80-90% 的目標
+- Injected problems are caught; planted patterns are recovered; there is no finding that cannot be replicated
+- No data leakage
+- The notebook can be rerun from the start
+- Record how many times each task needs user intervention, to measure the 80-90% goal
 
-### 評測涵蓋不到的部分
+### What evals do not cover
 
-- 雲端資料倉儲（BigQuery、Snowflake、Redshift）與 API 兩種來源無法用公開資料集模擬，第一版依官方文件寫好規則，端到端驗證暫時做不到
-- CUDA 路徑：使用者只有 Apple Silicon 的機器，CUDA 相關程式只能靠程式審查與官方文件確認，無法實測
-- 是否符合使用者的工作習慣，要等真實任務加入評測集
+- Cloud data warehouses (BigQuery, Snowflake, Redshift) and APIs cannot be simulated with public datasets. Version 1 writes their rules from the official docs, and end-to-end verification is not possible for now
+- The CUDA path: the user has only Apple Silicon machines, so CUDA code can be confirmed only by code review and official docs, and cannot be tested
+- Whether the plugin fits the user's work habits must wait until real tasks join the eval set
 
-## 13. 已確認的限制與未驗證項目
+## 13. Confirmed constraints and unverified items
 
-使用者已確認以下事項（2026-11-25）：
+The user confirmed the following (2026-11-25):
 
-1. **外掛名稱是 `vibe-data-sci`**。資料夾名稱 `vide-data-sci` 是打錯字。
-2. **CUDA 與 Apple MPS 兩種後端都要支援，但使用者只有 Mac mini**。
-   - 所有評測在 MPS（或 CPU）上執行
-   - CUDA 路徑無法實測。相關程式碼與文件必須標明「未經實機驗證」，不得聲稱已驗證
-   - 後端差異集中在少數幾處（裝置選擇、記憶體查詢、混合精度、GPU 監控），不要散落在各腳本
-3. **雲端資料倉儲三種都寫**：BigQuery、Snowflake、Redshift。端到端驗證暫時做不到，`sources/warehouse.md` 必須標明「未經實際連線驗證」。
-4. **大查詢門檻第一版不做**。資料庫存取仍然必須唯讀；`estimate_size.py` 仍然要先量大小以決定資料路徑（全量、抽樣、資料庫端彙總），但不需要因為查詢成本而停下來問使用者。
+1. **The plugin name is `vibe-data-sci`**. The folder name `vide-data-sci` is a typo.
+2. **Both backends, CUDA and Apple MPS, must be supported, but the user has only a Mac mini**.
+   - All evals run on MPS (or CPU)
+   - The CUDA path cannot be tested. The related code and docs must be marked "not verified on real hardware", and must not claim that it is verified
+   - Backend differences stay in a few places (device selection, memory query, mixed precision, GPU monitoring), and are not scattered across the scripts
+3. **All three cloud data warehouses are written**: BigQuery, Snowflake, Redshift. End-to-end verification is not possible for now, and `sources/warehouse.md` must be marked "not verified with a real connection".
+4. **The large-query threshold is not in version 1**. Database access must still be read-only; `estimate_size.py` still measures the size first to decide the data path (full load, sample, aggregate on the database side), but it does not need to stop and ask the user because of the query cost.

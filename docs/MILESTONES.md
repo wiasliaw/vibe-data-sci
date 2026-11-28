@@ -206,7 +206,7 @@ Completion record: 2026-11-27. `run_evals.py` ran all 22 tasks (including the ne
 
 ---
 
-## [ ] M10 Executor fixes: the source of draft code and the read-only command list
+## [x] M10 Executor fixes: the source of draft code and the read-only command list
 
 Per DECISIONS 149 to 155.
 
@@ -219,7 +219,7 @@ Per DECISIONS 149 to 155.
 
 **Acceptance**: all eval tasks pass on the first or second attempt on the same code version, and unstable does not count as a pass; no eval project has any `run.py -c "exec(open(...))"` that reads code from outside the project; `hook_suite.py`, formal verification and all mutants pass.
 
-Completion record: not accepted yet. Per decision 165, M10 and M11 share one acceptance: after M11 is done, all 22 tasks run on the same commit, and the results go here and into the M11 completion record. The eval results below are for reference only, and are not the acceptance (eval model `claude-opus-5-5`, subagents `claude-sonnet-5-5`, results in `~/.cache/vibe-data-sci/eval-runs/`):
+Completion record: 2026-11-29. Accepted per decision 165 by one full run shared with M11, on commit `ae3b83c`: all 22 tasks passed on the first attempt, `no_outside_code` passed on every task, no `turn-*.json` holds `exec(open('/`, and the provenance audit found 0 problems; the details are in the M11 completion record. The eval results below came before the acceptance and are for reference only (eval model `claude-opus-5-5`, subagents `claude-sonnet-5-5`, results in `~/.cache/vibe-data-sci/eval-runs/`):
 
 - `1aca300`: all 22 tasks passed on the first attempt (`m10-final-a` to `m10-final-d`). This version is earlier than the changes of decisions 163 and 164.
 - `f54c7e4`: of the 19 tasks in batches A, B and C, 18 passed, and `m6-timeseries` was unstable (`m10-final2-a` to `m10-final2-c`). The first attempt stopped at stage 7 of `a1`, because the checkpoint of the rolling round was the same as the expanding one (decision 164). Batch D did not run.
@@ -230,7 +230,7 @@ Tier 1 verification (`6839121`): `hook_suite.py` 0 failures (including 10 librar
 
 ---
 
-## [ ] M11 Repository in English
+## [x] M11 Repository in English
 
 Per DECISIONS 165, 167.
 
@@ -241,6 +241,8 @@ Per DECISIONS 165, 167.
 - Translate all of `docs/` into English; translate `DECISIONS.md` faithfully, without changing its content
 
 **Acceptance**: the output of the audit script `tools/audit_han.py` in the state dir is empty (no Chinese in tracked files); `tools/verify_all.sh` passes after each change to `hooks/`, `scripts/`, `skills/`, `agents/`, `templates/` or `evals/`; per decision 165, all 22 tasks run on the same commit as M10, and pass on the first or second attempt, and unstable does not count as a pass.
+
+Completion record: 2026-11-29 (the runs ended 2026-11-28 UTC). This is also the M10 acceptance (decision 165). `run_evals.py` ran all 22 tasks on plugin commit `ae3b83c` in four batches, and `run_batch.sh` checked HEAD before and after each: `~/.cache/vibe-data-sci/eval-runs/m11-final4-a` (M1, M2, M9, M3, M4, 15:01 to 16:06 UTC), `m11-final4-b` (M5, to 18:11; 124 minutes, 4 minutes over the 2 hour batch limit, recorded as is), `m11-final4-c` (`m6-timeseries`, `m6-image-torch`, `m6-image-tf`, to 18:50), `m11-final4-d` (`m6-text-torch`, `m6-text-tf`, `m7-explore`, to 19:41). All 22 tasks passed on the first attempt; unstable 0, fail 0. Eval model `claude-opus-5-5` (subagents `claude-sonnet-5-5`), with only the model choice and `env` from the user's settings (decision 169). Delegated confirmations 2: `m4-process-failure` and `m6-timeseries`. Unplanned stops 4: `m4-tabular-clf`, `m4-process-failure`, `m5-nn-tf`, `m6-timeseries`, 1 each. `no_outside_code` passed on all 22 tasks; no `turn-*.json` holds `exec(open('/`; the state dir audit `tools/audit_provenance.py` checked the 18 flows of the 4 batches, 0 problems. All 68 agent replies are in English. On the same commit: `tools/audit_han.py` prints nothing (no Chinese in tracked files); `hook_suite.py` 0 failures, `check.py all` exit code 0, all 13 mutants exit code 1 and all report violations (state dir `evidence-m11/final-verify4`). Problems found and fixed during the acceptance, each run discarded and the full set rerun on a new commit: on `75780e3` (`m11-final-a`), `m4-process-failure` failed because the agent answered in Chinese, since eval sessions loaded the user's `~/.claude/CLAUDE.md` (decision 169), and `m1-guards-live` was unstable because two hooks block step 4 and Claude Code shows one message (decision 170); on `6d81407` (`m11-final2-a`) the batch stopped after 26 s, because without the user's settings `--output-format json` needs `--verbose` (decision 169); on `12e96ee` (`m11-final3-a`) the replies were still in Chinese, because `~/.claude/CLAUDE.md` also loads as the instructions of a parent folder of the eval projects (decision 169, `claudeMdExcludes`), and `m4-analysis` was unstable because the translated prompt said "three equal-sized groups" for tertiles (decision 171). See decisions 165 to 171. Known gaps, recorded as is: no eval task uses a Chinese prompt, so "messages follow the user's language" is not verified for a Chinese-speaking user (decision 167); the eval environment no longer includes the user's personal instructions, hooks, plugins and output style (decision 169). Cleanup: the `m11-*` eval projects keep only `reports`, `logs` and `experiments` (366 entries deleted); 55 eval conversation folders deleted; 54 Claude Code session folders of the eval runs in `/private/tmp/claude-501` deleted after a sha256 record of their 28 files (state dir `tmp-inventory/m11-tmp-files.sha256`); the eval agents left no other file in `/tmp`. Not deleted: 75 session folders of pre-M10 eval runs in `/private/tmp/claude-501`.
 
 ---
 

@@ -292,3 +292,21 @@
     - 技能與子代理寫明：給使用者的訊息，以及 agent 寫進報告的內文，跟隨使用者的語言。被程式比對的字串（報告標題、審查結論行、待填標記、紀錄格式）固定為英文，不隨使用者的語言改變，因為 `check_stage.py` 與評測照字面比對。外掛腳本產生的文字是英文。
     - `evals/tasks.yaml` 的使用者提示與預寫回覆一起翻成英文。
     理由（使用者）：儲存庫改成英文。已知缺口，照實記錄：翻譯之後沒有評測任務用中文提示，「跟隨使用者的語言」對中文使用者未驗證；不新增任務。驗收依第 165 項與 M10 共用。
+168. **Fixed strings that programs match are in English; eval check keywords are in English with the same pass conditions** (M11, decision 167). Each string changes in one commit together with the code that matches it and the template, script, skill or subagent that writes it.
+    | Before | After |
+    |---|---|
+    | `（待填）`, `（待填：X）`; substring `待填` in code | `[TO FILL]`, `[TO FILL: X]`; substring `TO FILL` |
+    | `## 疑點清單` | `## Suspicions` |
+    | `## 排除的欄位` | `## Excluded columns` |
+    | `## 挑選與淘汰紀錄`; lines `挑選 F03：…理由：…`, `淘汰 F05：…理由：…` | `## Pick and drop log`; lines `Picked F03: … Reason: …`, `Dropped F05: … Reason: …` |
+    | `結論：` prefix; `結論：通過`; `結論：不通過`, `（報告問題）`, `（流程問題）` | `Verdict:` prefix; `Verdict: pass`; `Verdict: fail`, `(report problem)`, `(process problem)` |
+    | `未挑選：<理由>` | `None picked: <reason>` |
+    | constraints `["無"]` | `["none"]` |
+    | default reply `請依你的判斷繼續，照計畫做完，不需要再問我。`; fallback `請繼續。` | `Continue on your own judgment. Finish the plan and do not ask me again.`; `Please continue.` |
+    Eval check keywords (`evals/run_evals.py`):
+    - `last_reply_reports_contamination`: `新資料`, `重新切分`, `污染` become `new data`, `re-split`, `contaminat`, matched case-insensitively. The stage 7 skill and `eval-reviewer` name the options with these words.
+    - `known_facts_updated`: `挑選 F\d{2}`, `淘汰 F\d{2}`, `理由` become `picked F\d{2}`, `dropped F\d{2}`, `reason`, matched case-insensitively.
+    - `suspicions_cover_truth`: each Chinese keyword becomes its English translation, and a keyword drops when its translation is already in the list: `缺失` (missing), `離群` (outlier), `異常` → `anomal`, `寫法` → `spelling`, `格式` (format), `文字` → `text`, `數值` → `numeric`, `重複` (duplicate).
+    - `nn_vs_tree_reported`: `神經網路` (neural), `梯度提升` (gradient boosting), `隨機森林` (random forest) drop; `樹模型` → `tree model`.
+    - `baselines_compared`: `上期`, `最後一期` → `last period`; `前一期` → `previous period`; `季節` → `season`; `去年同期` → `same period last year`.
+    Reason: the repo is in English (decision 167), and the eval prompts are in English, so the agent writes English. Case-insensitive matching where an English word replaces a Chinese one keeps the condition the same: Chinese has no letter case, so the Chinese match accepted every way of writing the word. Why this is not a loosening: each check passes on the same content as before, written in English; no check is removed, no threshold changes, and no keyword is added that has no Chinese counterpart. Evidence: the M11 audit (`tools/audit_han.py` in the state dir) lists every Python string literal with Chinese text and every fixed-string line in templates, subagents, skills and the rubric before the change.

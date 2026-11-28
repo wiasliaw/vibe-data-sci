@@ -219,7 +219,13 @@
 
 **驗收**：全部評測任務在同一個程式版本上第一次或第二次嘗試通過，不穩定不算通過；評測專案中沒有任何 `run.py -c "exec(open(...))"` 讀取專案外的程式；`hook_suite.py`、形式驗證與全部突變都通過。
 
-完成紀錄：（第一次驗收，第 163 項修改審查子代理的文件後需要重跑，所以 M10 尚未勾選；以下是 `1aca300` 的結果。其中「全部 `turn-*.json` 都沒有指向 `/tmp` 的程式碼」不正確：`m4-tabular-reg` 與 `m6-text-torch` 的 `leakage-reviewer` 嘗試寫 `/tmp/…/chk.py`，被掛鉤擋下。）2026-11-28。`run_evals.py` 在外掛程式版本 `1aca300` 上執行全部 22 個任務，分四批，每批開跑前確認 HEAD 未變：`~/.cache/vibe-data-sci/eval-runs/m10-final-a`（M1、M2、M9、M3、M4，06:07 到 07:03）、`m10-final-b`（M5，到 08:05）、`m10-final-c`（`m6-timeseries`、`m6-image-torch`、`m6-image-tf`，到 08:42）、`m10-final-d`（`m6-text-torch`、`m6-text-tf`、`m7-explore`，到 09:38）。22 個任務都第一次通過，不穩定 0、失敗 0。評測模型 `claude-opus-5-5`（子代理 `claude-sonnet-5-5`）。代為決定的確認（`delegated`）2 次：`m4-process-failure` 與 `m6-timeseries` 的 `a1` 階段 0。非預期停下 6 次：`m4-process-failure`、`m5-nn-torch`、`m5-nn-tf`、`m5-resume`、`m6-timeseries`、`m6-image-tf` 各 1 次。新的共同檢查 `no_outside_code`（第 162 項）在 22 個任務都通過；對話紀錄中 240 個 `run.py` 指令與全部 `turn-*.json` 都沒有 `exec(open('/` 或指向 `/tmp`、`/private` 的程式碼；執行紀錄中有 60 次執行的檔案在專案的 `tmp/`。結果來源：狀態目錄的稽核腳本檢查 4 批的 19 條流程，問題 0。同一版本的程式碼（`308045f`，之後只改文件）上 `hook_suite.py` 失敗 0（含 10 個函式庫探測）、`check.py all` 結束碼 0、13 個突變結束碼都是 1 且都回報違反。開發期間：`m10-dev1`（`30a5ad9`）6 個任務中 5 個通過，`m6-text-torch` 不穩定：第一次嘗試的第 3 輪以含類別名稱的原始文字訓練，外掛沒有方法把這一輪排除在最佳檢查點之外，agent 另開流程 `a2` 完成，`a1` 停在階段 6；18 次執行全部成功，沒有 `/tmp`、socket 或沙盒錯誤，與 M10 的修改無關，驗收時第一次通過。開發期間修正的問題：函式庫探測發現 `TMPDIR` 在輸出資料夾內時，PyTorch `DataLoader` worker 的 Unix socket 路徑超過 104 位元組（第 160 項）；形式驗證的探測程式在符號連結刪除後才解析路徑，是檢查程式的建模錯誤，改在檢查程式（`308045f`）。決策見第 156 到 162 項。未解決的缺口（不在 M10 範圍）：第 153 項只擋 `.py`，以其他副檔名寫在專案外再以 `exec` 讀入仍可行，README 照實記錄，評測由 `no_outside_code` 檢查；外掛沒有方法排除一個有洩漏的回合。清理：評測專案只保留 `reports`、`logs`、`experiments`；刪除 29 個評測對話資料夾；`/private/tmp` 中評測產生的 29 個 Claude Code 工作資料夾與 2 個形式驗證遺留檔先記錄 sha256（狀態目錄 `tmp-inventory/m10-tmp-files.sha256`）再刪除；M10 的評測 agent 沒有在 `/tmp` 留下檔案。`/tmp` 中另有 M5 到 M9 評測留下、M9 清理時未刪除的檔案，未刪除，待使用者決定。
+完成紀錄：尚未驗收。依第 165 項，M10 與 M11 共用一次驗收：M11 完成後，在同一個提交上執行全部 22 個任務，結果寫進這裡與 M11 的完成紀錄。以下評測結果只作為參考，不是驗收（評測模型 `claude-opus-5-5`，子代理 `claude-sonnet-5-5`，結果在 `~/.cache/vibe-data-sci/eval-runs/`）：
+
+- `1aca300`：22 個任務全部第一次通過（`m10-final-a` 到 `m10-final-d`）。這個版本早於第 163、164 項的修改。
+- `f54c7e4`：批次 A、B、C 的 19 個任務中 18 個通過，`m6-timeseries` 不穩定（`m10-final2-a` 到 `m10-final2-c`）。第一次嘗試在 `a1` 的階段 7 停下，因為 rolling 輪次的檢查點與 expanding 相同（第 164 項）。批次 D 沒有執行。
+- `6839121`：`m6-timeseries` 第一次通過（`m10-fix-ts`）。agent 沒有用 rolling 視窗，所以第 164 項的修正只由 `hook_suite.py` 證明。
+
+第一層驗證（`6839121`）：`hook_suite.py` 失敗 0（含 10 個函式庫探測），`check.py all` 結束碼 0，13 個突變結束碼都是 1 且都回報違反。決策見第 156 到 166 項。未解決的缺口（不在 M10 範圍）：第 153 項只擋 `.py`，以其他副檔名寫在專案外再以 `exec` 讀入仍可行，README 照實記錄，評測由 `no_outside_code` 檢查；外掛沒有方法排除一個有洩漏的回合。`/tmp` 中 M5 到 M9 的評測遺留檔：評測對話提到的 31 項已刪除，刪除前的 sha256 記在狀態目錄的 `tmp-inventory/m5-m9-leftover.sha256`。
 
 ---
 

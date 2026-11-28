@@ -18,8 +18,9 @@ Models:
 Round 1 must be naive or seasonal_naive. The report compares the model with
 both naive and seasonal_naive (SPEC 8), so run both as rounds.
 
-The final model is refit on the whole development set and saved in
-checkpoints/<flow>/round_<N>/model.joblib. Baselines are a ForecastBaseline whose
+The final model is refit on the same window the folds used, ending at the last
+development row (all rows for expanding, the last --train-size for rolling;
+DECISIONS 164), and saved in checkpoints/<flow>/round_<N>/model.joblib. Baselines are a ForecastBaseline whose
 predict(X) forecasts the rows of X (they must carry the time column) in time
 order after the last training time. src/predict.py must put this script's
 folder on sys.path before joblib.load.
@@ -147,15 +148,16 @@ def run(a) -> dict:
         s = train.metric_value(brief["metric"], y_true[mask], pred[mask])
         scores.append(s)
         train.progress(project, f"{a.flow} round {a.round} {a.model}: backtest fold {k + 1}/{len(cutoffs)} cutoff {df[time_col].iloc[c - 1].date()} {brief['metric']}={s:.4f}")
+    final = df.iloc[-a.train_size:] if (a.window == "rolling" and a.train_size) else df
     ck = project / "checkpoints" / a.flow / f"round_{a.round:02d}"
     ck.mkdir(parents=True, exist_ok=True)
     import importlib
     mod = importlib.import_module("backtest")  # not __main__, so the pickle loads in src/predict.py
     if a.model in BASELINES:
-        model = mod.ForecastBaseline(a.model, df[target].to_numpy(), time_col, a.season)
+        model = mod.ForecastBaseline(a.model, final[target].to_numpy(), time_col, a.season)
         features = [time_col]
     else:
-        full = df.dropna(subset=feat_cols + [target])
+        full = final.dropna(subset=feat_cols + [target])
         model = make_ml(a.model, params, 0).fit(full[feat_cols], full[target])
         features = feat_cols
     joblib.dump({"model": model, "features": features, "target": target, "task_type": "forecast"}, ck / "model.joblib")

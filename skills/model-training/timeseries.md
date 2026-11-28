@@ -28,7 +28,7 @@
 ```
 
 - 第 1 輪必須是 `naive` 或 `seasonal_naive`；兩個都要跑，報告必須同時列出兩者與模型的結果（SPEC 8）。理由：時間序列的模型常常贏不了「和去年同期一樣」。
-- 回測：在開發集內取 `--folds` 個切點，每個切點只用之前的資料，預測接下來 `--horizon` 步。`--window rolling --train-size N` 只用最近 N 列。
+- 回測：在開發集內取 `--folds` 個切點，每個切點只用之前的資料，預測接下來 `--horizon` 步。`--window rolling --train-size N` 只用最近 N 列。存下的模型用同一種視窗擬合：expanding 用全部開發集，rolling 用開發集最後 N 列，所以回測分數對應的就是存下的模型（DECISIONS 164）。
 - 指標用 `mae` 或 `rmse`。
 
 ## 評估
